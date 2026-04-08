@@ -37,6 +37,7 @@ const EVENT_PREFIXES: &[(&str, EventKind)] = &[
     ("yield", EventKind::Yield),
     ("barrier", EventKind::Barrier),
     ("fork", EventKind::Fork),
+    ("softirq", EventKind::Softirq),
     ("wait", EventKind::Wait),
 ];
 
@@ -60,6 +61,7 @@ enum EventKind {
     Yield,
     Barrier,
     Fork,
+    Softirq,
 }
 
 /// Try to match a JSON key to an event kind by prefix.
@@ -206,6 +208,7 @@ fn parse_event(
         EventKind::Resume => parse_resume_event(key, value, ctx),
         EventKind::Yield => Ok(parse_yield_event(key)),
         EventKind::Fork => parse_fork_event(key, value, ctx),
+        EventKind::Softirq => parse_softirq_event(key, value, ctx),
     }
 }
 
@@ -537,6 +540,30 @@ fn parse_fork_event(
         resource: Some(idx),
         dependency: None,
         duration_usec: 0,
+        count: 0,
+    })
+}
+
+fn parse_softirq_event(
+    key: &str,
+    value: &Value,
+    ctx: &mut ParseContext<'_>,
+) -> Result<EventConfig, ConfigError> {
+    let duration = value
+        .as_i64()
+        .ok_or_else(|| ConfigError::InvalidEventValue(key.to_owned(), "expected integer"))?;
+
+    let idx = ctx
+        .resources
+        .get_or_create("softirq_socket", ResourceType::Softirq);
+
+    Ok(EventConfig {
+        key: key.to_owned(),
+        name: key.to_owned(),
+        event_type: ResourceType::Softirq,
+        resource: Some(idx),
+        dependency: None,
+        duration_usec: duration,
         count: 0,
     })
 }
@@ -973,6 +1000,27 @@ mod tests {
         let tasks = parse_tasks(&json, SchedulingPolicy::Other, &mut res).unwrap();
         let events = &tasks[0].phases[0].events;
         assert_eq!(events[0].event_type, ResourceType::Fork);
+    }
+
+    #[test]
+    fn parse_softirq_event() {
+        let json = serde_json::json!({
+            "irq_gen": {
+                "softirq": 1000,
+                "run": 500
+            }
+        });
+        let mut res = make_resources();
+        let tasks = parse_tasks(&json, SchedulingPolicy::Other, &mut res).unwrap();
+        let events = &tasks[0].phases[0].events;
+        // softirq < run alphabetically, but prefix matching picks softirq first
+        let softirq_event = events
+            .iter()
+            .find(|e| e.event_type == ResourceType::Softirq);
+        assert!(softirq_event.is_some(), "softirq event not found");
+        let se = softirq_event.unwrap();
+        assert_eq!(se.duration_usec, 1000);
+        assert!(se.resource.is_some(), "softirq should auto-create resource");
     }
 
     #[test]

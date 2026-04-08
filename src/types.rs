@@ -216,6 +216,8 @@ pub enum ResourceType {
     Barrier,
     #[serde(rename = "fork")]
     Fork,
+    #[serde(rename = "softirq")]
+    Softirq,
 }
 
 impl fmt::Display for ResourceType {
@@ -242,6 +244,7 @@ impl fmt::Display for ResourceType {
             Self::Yield => "yield",
             Self::Barrier => "barrier",
             Self::Fork => "fork",
+            Self::Softirq => "softirq",
         };
         f.write_str(s)
     }
@@ -273,6 +276,7 @@ impl FromStr for ResourceType {
             "yield" => Ok(Self::Yield),
             "barrier" => Ok(Self::Barrier),
             "fork" => Ok(Self::Fork),
+            "softirq" => Ok(Self::Softirq),
             _ => Err(ParseEnumError {
                 type_name: "ResourceType",
                 value: s.to_owned(),
@@ -566,6 +570,9 @@ pub struct AppOptions {
     /// Whether slack is accumulated across loop iterations.
     #[serde(default)]
     pub cumulative_slack: bool,
+    /// UDP packet size for softirq events (bytes).
+    #[serde(default = "default_softirq_packet_size")]
+    pub softirq_packet_size: usize,
 }
 
 fn default_policy() -> SchedulingPolicy {
@@ -574,6 +581,10 @@ fn default_policy() -> SchedulingPolicy {
 
 fn default_calib_cpu() -> i32 {
     -1
+}
+
+fn default_softirq_packet_size() -> usize {
+    64
 }
 
 // ---------------------------------------------------------------------------
@@ -816,6 +827,7 @@ mod tests {
             ResourceType::Yield,
             ResourceType::Barrier,
             ResourceType::Fork,
+            ResourceType::Softirq,
         ];
         for rt in &types {
             let s = rt.to_string();

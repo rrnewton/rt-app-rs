@@ -257,6 +257,10 @@ pub struct GlobalConfig {
     pub cumulative_slack: bool,
     /// Whether to generate gnuplot output.
     pub gnuplot: bool,
+    /// UDP packet size for softirq events (bytes).
+    pub softirq_packet_size: usize,
+    /// RPS CPU mask for softirq loopback steering (0 = disabled).
+    pub softirq_rps_mask: u64,
 }
 
 impl Default for GlobalConfig {
@@ -275,6 +279,8 @@ impl Default for GlobalConfig {
             mem_buffer_size: DEFAULT_MEM_BUF_SIZE,
             cumulative_slack: false,
             gnuplot: false,
+            softirq_packet_size: 64,
+            softirq_rps_mask: 0,
         }
     }
 }
@@ -308,6 +314,10 @@ struct RawGlobalConfig {
     cumulative_slack: bool,
     #[serde(default)]
     gnuplot: bool,
+    #[serde(default = "default_softirq_packet_size")]
+    softirq_packet_size: usize,
+    #[serde(default)]
+    softirq_target_cpus: Option<Vec<u32>>,
 }
 
 fn default_duration() -> i32 {
@@ -331,6 +341,9 @@ fn default_io_device() -> String {
 fn default_mem_buffer_size() -> usize {
     DEFAULT_MEM_BUF_SIZE
 }
+fn default_softirq_packet_size() -> usize {
+    64
+}
 
 impl RawGlobalConfig {
     fn into_global_config(self) -> Result<GlobalConfig, ConfigError> {
@@ -353,6 +366,13 @@ impl RawGlobalConfig {
             mem_buffer_size: self.mem_buffer_size,
             cumulative_slack: self.cumulative_slack,
             gnuplot: self.gnuplot,
+            softirq_packet_size: self.softirq_packet_size,
+            softirq_rps_mask: self
+                .softirq_target_cpus
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .fold(0u64, |mask, &cpu| mask | (1u64 << cpu)),
         })
     }
 }
@@ -394,6 +414,8 @@ mod tests {
         assert_eq!(g.mem_buffer_size, DEFAULT_MEM_BUF_SIZE);
         assert!(!g.cumulative_slack);
         assert!(!g.gnuplot);
+        assert_eq!(g.softirq_packet_size, 64);
+        assert_eq!(g.softirq_rps_mask, 0);
     }
 
     #[test]
@@ -524,5 +546,26 @@ mod tests {
         let mut g = GlobalConfig::default();
         g.duration_secs = 10;
         assert_eq!(global_duration(&g), Some(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn softirq_target_cpus_builds_mask() {
+        let json = serde_json::json!({
+            "duration": 5,
+            "softirq_packet_size": 128,
+            "softirq_target_cpus": [0, 2, 4]
+        });
+        let g = parse_global(Some(&json)).unwrap();
+        assert_eq!(g.softirq_packet_size, 128);
+        // CPUs 0, 2, 4 → bits 0, 2, 4 → 0b10101 = 0x15
+        assert_eq!(g.softirq_rps_mask, 0b10101);
+    }
+
+    #[test]
+    fn softirq_defaults_when_absent() {
+        let json = serde_json::json!({ "duration": 1 });
+        let g = parse_global(Some(&json)).unwrap();
+        assert_eq!(g.softirq_packet_size, 64);
+        assert_eq!(g.softirq_rps_mask, 0);
     }
 }

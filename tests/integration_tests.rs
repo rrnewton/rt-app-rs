@@ -268,6 +268,24 @@ fn parse_spreading_tasks() {
 }
 
 #[test]
+fn parse_softirq_example() {
+    let config = parse_fixture(&example_fixture("softirq.json"));
+    assert_eq!(config.tasks.len(), 6); // 4 workers + 2 irq_gen
+    assert_eq!(config.global.duration_secs, 10);
+    assert_eq!(config.global.softirq_packet_size, 64);
+    // CPUs 0, 2, 4 → mask 0b10101
+    assert_eq!(config.global.softirq_rps_mask, 0b10101);
+
+    // IRQ generator tasks should have softirq events
+    let irq_gen = config.tasks.iter().find(|t| t.name == "irq_gen0").unwrap();
+    let has_softirq = irq_gen.phases[0]
+        .events
+        .iter()
+        .any(|e| e.event_type == ResourceType::Softirq);
+    assert!(has_softirq, "irq_gen0 should have a softirq event");
+}
+
+#[test]
 fn parse_browser_long() {
     let config = parse_fixture(&example_fixture("browser-long.json"));
     assert_eq!(config.global.duration_secs, 600);
@@ -376,14 +394,15 @@ fn all_fixture_files_exist() {
         "mp3-short.json",
         "video-long.json",
         "video-short.json",
+        "softirq.json",
     ];
     for name in &example_files {
         let path = example_fixture(name);
         assert!(path.exists(), "missing example fixture: {name}");
     }
 
-    // Total: 11 tutorial + 10 top-level = 21 fixtures
-    assert_eq!(tutorial_files.len() + example_files.len(), 21);
+    // Total: 11 tutorial + 11 top-level = 22 fixtures
+    assert_eq!(tutorial_files.len() + example_files.len(), 22);
 }
 
 // ===========================================================================

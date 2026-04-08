@@ -55,6 +55,7 @@ impl From<&GlobalConfig> for AppOptions {
             mem_buffer_size: Some(g.mem_buffer_size),
             io_device: Some(g.io_device.clone()),
             cumulative_slack: g.cumulative_slack,
+            softirq_packet_size: g.softirq_packet_size,
         }
     }
 }
@@ -316,6 +317,12 @@ fn resource_config_to_handle(
             reference: rc.name.clone(),
             fork_count: Mutex::new(0),
         },
+        ResourceType::Softirq => {
+            let socket = std::net::UdpSocket::bind("0.0.0.0:0")
+                .expect("cannot create UDP socket for softirq");
+            let target = std::net::SocketAddr::from(([127, 0, 0, 1], 39154));
+            ResourceHandle::Softirq { socket, target }
+        }
         _ => ResourceHandle::Mutex(Mutex::new(())),
     }
 }
@@ -371,6 +378,8 @@ mod tests {
             mem_buffer_size: 1024 * 1024,
             cumulative_slack: true,
             gnuplot: true,
+            softirq_packet_size: 64,
+            softirq_rps_mask: 0,
         }
     }
 

@@ -1,0 +1,49 @@
+{
+  "global": {
+    "duration": 10,
+    "calibration": 13,
+    "default_policy": "SCHED_OTHER",
+    "log_basename": "softirq_test",
+    "logdir": "./",
+    "softirq_packet_size": 64,
+    "softirq_target_cpus": [0, 2, 4]
+  },
+  "tasks": {
+    "worker0": {
+      "cpus": [0],
+      "loop": -1,
+      "run": 10000,
+      "timer": { "ref": "w0", "period": 10000 }
+    },
+    "worker1": {
+      "cpus": [1],
+      "loop": -1,
+      "run": 10000,
+      "timer": { "ref": "w1", "period": 10000 }
+    },
+    "worker2": {
+      "cpus": [2],
+      "loop": -1,
+      "run": 10000,
+      "timer": { "ref": "w2", "period": 10000 }
+    },
+    "worker3": {
+      "cpus": [3],
+      "loop": -1,
+      "run": 10000,
+      "timer": { "ref": "w3", "period": 10000 }
+    },
+    "irq_gen0": {
+      "cpus": [6],
+      "loop": -1,
+      "softirq": 1000,
+      "timer": { "ref": "i0", "period": 10000 }
+    },
+    "irq_gen1": {
+      "cpus": [7],
+      "loop": -1,
+      "softirq": 1000,
+      "timer": { "ref": "i1", "period": 10000 }
+    }
+  }
+}

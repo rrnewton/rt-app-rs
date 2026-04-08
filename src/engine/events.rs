@@ -5,6 +5,7 @@
 //! performs the corresponding system-level operation.
 
 use std::io::Write;
+use std::net::UdpSocket;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -44,6 +45,28 @@ pub fn memload(buf: &mut [u8], mut count: usize) {
         let size = count.min(buf.len());
         buf[..size].fill(0);
         count -= size;
+    }
+}
+
+/// Send UDP packets on loopback for the specified duration, generating
+/// NET_RX softirq pressure.
+///
+/// Corresponds to `softirqload()` in the C original.
+fn softirqload(
+    duration_usec: u64,
+    socket: &UdpSocket,
+    target: &std::net::SocketAddr,
+    packet_size: usize,
+) {
+    let buf = vec![0u8; packet_size];
+    let start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+    loop {
+        let _ = socket.send_to(&buf, target);
+        let now = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+        let elapsed_ns = timespec_to_nsec(&now).wrapping_sub(timespec_to_nsec(&start));
+        if elapsed_ns / 1_000 >= duration_usec {
+            break;
+        }
     }
 }
 
@@ -95,6 +118,11 @@ pub enum ResourceHandle {
         reference: String,
         fork_count: Mutex<u32>,
     },
+    /// A UDP socket for softirq generation.
+    Softirq {
+        socket: UdpSocket,
+        target: std::net::SocketAddr,
+    },
 }
 
 /// State for a barrier resource.
@@ -136,6 +164,8 @@ pub struct EventContext<'a> {
     pub cumulative_slack: bool,
     /// Absolute time of the first iteration start.
     pub t_first_ns: u64,
+    /// UDP packet size for softirq events (bytes).
+    pub softirq_packet_size: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +280,9 @@ pub fn run_event(
             debug!("fork (handled by caller)");
             // Fork is handled at a higher level (mod.rs) because it
             // needs access to the thread management infrastructure.
+        }
+        ResourceType::Softirq => {
+            run_event_softirq(ctx.resources, res_idx, duration_usec, ldata, ctx);
         }
         ResourceType::Unknown | ResourceType::Mutex => {
             // No-op for unknown or bare mutex resource type.
@@ -447,6 +480,25 @@ fn run_event_iorun(resources: &[ResourceHandle], res_idx: usize, _dep_idx: usize
     }
 }
 
+fn run_event_softirq(
+    resources: &[ResourceHandle],
+    res_idx: usize,
+    duration_usec: u64,
+    ldata: &mut LogData,
+    ctx: &EventContext<'_>,
+) {
+    debug!("softirq {duration_usec}");
+    ldata.cumulative_duration_usec += duration_usec;
+
+    let start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+    if let Some(ResourceHandle::Softirq { socket, target }) = resources.get(res_idx) {
+        softirqload(duration_usec, socket, target, ctx.softirq_packet_size);
+    }
+    let end = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+    let elapsed_ns = timespec_to_nsec(&end).wrapping_sub(timespec_to_nsec(&start));
+    ldata.duration_usec += elapsed_ns / 1_000;
+}
+
 // ---------------------------------------------------------------------------
 // run — iterate events in a phase
 // ---------------------------------------------------------------------------
@@ -583,6 +635,7 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
+            softirq_packet_size: 64,
         };
 
         let delta = run_event(&event, false, &mut ldata, &mut perf, &ctx);
@@ -609,6 +662,7 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
+            softirq_packet_size: 64,
         };
 
         let delta = run_event(&event, false, &mut ldata, &mut perf, &ctx);
@@ -635,6 +689,7 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
+            softirq_packet_size: 64,
         };
 
         run_event(&event, false, &mut ldata, &mut perf, &ctx);
@@ -664,6 +719,7 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
+            softirq_packet_size: 64,
         };
 
         run_event(&event, true, &mut ldata, &mut perf, &ctx);
@@ -709,6 +765,7 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
+            softirq_packet_size: 64,
         };
 
         // Immediately signal stop.
@@ -761,6 +818,7 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
+            softirq_packet_size: 64,
         };
 
         run_event(&event, false, &mut ldata, &mut perf, &ctx);
