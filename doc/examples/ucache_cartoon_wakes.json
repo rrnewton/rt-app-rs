@@ -1,0 +1,184 @@
+{
+	/*
+	 * High-frequency wake cartoon: designed to stress LAVD's IRQ avoidance.
+	 *
+	 * KEY INSIGHT: The original cartoon used continuous compute (run 3ms),
+	 * which produces only ~10 select_cpu calls/sec/worker. LAVD's IRQ
+	 * avoidance (repartition_masks_for_latency in pick_idle_cpu) is only
+	 * triggered on task wakeup. More wakeups = more opportunities for LAVD
+	 * to steer tasks away from IRQ-heavy CPUs.
+	 *
+	 * This version uses run(500us) + sleep(500us) = 1KHz wake rate per worker.
+	 * 10 workers × 1KHz = 10,000 select_cpu calls/sec (vs ~80/sec before).
+	 *
+	 * CPU layout (16 CPUs):
+	 *   CPUs 0-11:  workload threads (12 CPUs)
+	 *   CPUs 12-15: SCHED_FIFO softirq generators
+	 *   IRQ targets: CPUs 0,2,4,6 (~1/3 of workload CPUs)
+	 *
+	 * 10 workers on 12 CPUs = 83% occupancy (vs 67% before).
+	 * Higher occupancy → fewer idle CPUs → sticky CPU less likely idle →
+	 * pick_idle_cpu reaches the repartitioned mask search more often.
+	 */
+	"global": {
+		"duration": 30,
+		"calibration": "CPU0",
+		"default_policy": "SCHED_OTHER",
+		"log_basename": "ucache_wakes",
+		"logdir": "./",
+		"softirq_packet_size": 64,
+		"softirq_target_cpus": [0, 2, 4, 6]
+	},
+	"tasks": {
+		/* ============================================================
+		 * High-frequency wake workers: 500us compute + 500us sleep = 1KHz.
+		 * Each wake triggers select_cpu → pick_idle_cpu → repartitioning.
+		 * nice=-5: latency-critical, should be routed to steady CPUs.
+		 * ============================================================ */
+		"worker_0": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_1": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_2": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_3": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_4": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_5": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_6": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_7": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_8": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+		"worker_9": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"compute": { "run": 500, "loop": 1 },
+				"idle": { "sleep": 500, "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * Background hogs: continuous compute with nice=5 (low priority).
+		 * These fill the remaining CPU capacity to push occupancy higher
+		 * and ensure IRQ CPUs are busy. LAVD should route these TO
+		 * turbulent CPUs (they have low preemption vulnerability).
+		 * ============================================================ */
+		"bg_hog_0": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": 5,
+			"loop": -1,
+			"run": 10000
+		},
+		"bg_hog_1": {
+			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": 5,
+			"loop": -1,
+			"run": 10000
+		},
+
+		/* ============================================================
+		 * Softirq generators: SCHED_FIFO on dedicated CPUs.
+		 * ============================================================ */
+		"irq_gen_0": {
+			"cpus": [12],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig0", "period": 10000 }
+		},
+		"irq_gen_1": {
+			"cpus": [13],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig1", "period": 10000 }
+		},
+		"irq_gen_2": {
+			"cpus": [14],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig2", "period": 10000 }
+		},
+		"irq_gen_3": {
+			"cpus": [15],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig3", "period": 10000 }
+		}
+	}
+}
