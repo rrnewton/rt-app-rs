@@ -1,0 +1,164 @@
+{
+	/*
+	 * Wide micro-burst ucache cartoon: combines low CPU density (33%)
+	 * with short compute (50µs) for maximum scheduler differentiation.
+	 *
+	 * Why this matters:
+	 *   - Wide (32 CPUs, 33% occupancy): gives scheduler room to avoid IRQ CPUs
+	 *   - Micro (50µs compute): makes IRQ disruption proportionally huge
+	 *   - Hub-and-spoke suspend/resume: generates ~65KHz select_cpu calls
+	 *
+	 * CPU layout (32 CPUs):
+	 *   CPUs 0-23:  workload threads (24 CPUs)
+	 *   CPUs 24-31: SCHED_FIFO softirq generators (8 CPUs)
+	 *   RPS targets: CPUs 0,3,6,9,12,15,18,21 (8 of 24 = 1/3)
+	 *   Clean CPUs:  1,2,4,5,7,8,10,11,13,14,16,17,19,20,22,23 (16 CPUs)
+	 *
+	 * Occupancy: 12 workload threads / 24 CPUs = 50%, workers = 33%
+	 *
+	 * Nice values:
+	 *   ucache_worker: -5 (latency-critical)
+	 *   navy_reader:    0
+	 *   navy_writer:    5 (throughput-oriented)
+	 */
+	"global": {
+		"duration": 30,
+		"calibration": "CPU0",
+		"default_policy": "SCHED_OTHER",
+		"log_basename": "ucache_wide_micro",
+		"logdir": "./",
+		"log_size": 100,
+		"softirq_packet_size": 64,
+		"softirq_target_cpus": [0, 3, 6, 9, 12, 15, 18, 21]
+	},
+	"tasks": {
+		/* ============================================================
+		 * NVM-miss workers: 50µs compute + suspend/resume ping-pong.
+		 * ============================================================ */
+		"ucache_nvm_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_lookup": { "run": 50, "loop": 1 },
+				"nvm_dispatch": { "resume": "navy_reader_0", "loop": 1 },
+				"wait_nvm": { "suspend": "ucache_nvm_0", "loop": 1 },
+				"send_reply": { "run": 10, "loop": 1 }
+			}
+		},
+		"ucache_nvm_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_lookup": { "run": 50, "loop": 1 },
+				"nvm_dispatch": { "resume": "navy_reader_1", "loop": 1 },
+				"wait_nvm": { "suspend": "ucache_nvm_1", "loop": 1 },
+				"send_reply": { "run": 10, "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * DRAM-hit workers: 50µs micro-burst compute, tight loop.
+		 * Two also dispatch writes to navy_writers.
+		 * ============================================================ */
+		"ucache_dram_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_work": { "run": 50, "loop": 5 },
+				"write_dispatch": { "resume": "navy_writer_0", "loop": 1 }
+			}
+		},
+		"ucache_dram_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_work": { "run": 50, "loop": 5 },
+				"write_dispatch": { "resume": "navy_writer_1", "loop": 1 }
+			}
+		},
+		"ucache_dram_2": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 50
+		},
+		"ucache_dram_3": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 50
+		},
+		"ucache_dram_4": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 50
+		},
+		"ucache_dram_5": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 50
+		},
+
+		/* ============================================================
+		 * Navy readers: 50µs SSD read stub.
+		 * ============================================================ */
+		"navy_reader_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_reader_0", "loop": 1 },
+				"ssd_read": { "run": 50, "loop": 1 },
+				"signal_done": { "resume": "ucache_nvm_0", "loop": 1 }
+			}
+		},
+		"navy_reader_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_reader_1", "loop": 1 },
+				"ssd_read": { "run": 50, "loop": 1 },
+				"signal_done": { "resume": "ucache_nvm_1", "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * Navy writers: 100µs write stub, fire-and-forget.
+		 * ============================================================ */
+		"navy_writer_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": 5,
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_writer_0", "loop": 1 },
+				"ssd_write": { "run": 100, "loop": 1 }
+			}
+		},
+		"navy_writer_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": 5,
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_writer_1", "loop": 1 },
+				"ssd_write": { "run": 100, "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * 8 SCHED_FIFO softirq generators on CPUs 24-31.
+		 * ============================================================ */
+		"irq_gen_0": { "cpus": [24], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig0", "period": 10000 } },
+		"irq_gen_1": { "cpus": [25], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig1", "period": 10000 } },
+		"irq_gen_2": { "cpus": [26], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig2", "period": 10000 } },
+		"irq_gen_3": { "cpus": [27], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig3", "period": 10000 } },
+		"irq_gen_4": { "cpus": [28], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig4", "period": 10000 } },
+		"irq_gen_5": { "cpus": [29], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig5", "period": 10000 } },
+		"irq_gen_6": { "cpus": [30], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig6", "period": 10000 } },
+		"irq_gen_7": { "cpus": [31], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig7", "period": 10000 } }
+	}
+}
