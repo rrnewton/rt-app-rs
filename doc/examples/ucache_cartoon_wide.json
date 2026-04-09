@@ -1,0 +1,242 @@
+{
+	/*
+	 * Wide ucache cartoon: lower CPU density for IRQ avoidance testing.
+	 *
+	 * Architecture: Same hub-and-spoke as ucache_cartoon.json but spread
+	 * across 32 CPUs instead of 16 for ~33% worker occupancy (vs 67%).
+	 * This gives the scheduler more room to avoid IRQ-heavy CPUs.
+	 *
+	 * CPU layout (32 CPUs):
+	 *   CPUs 0-23:  workload threads (24 CPUs)
+	 *   CPUs 24-31: softirq generators (8 CPUs, pinned, SCHED_FIFO)
+	 *   RPS targets: CPUs 0,3,6,9,12,15,18,21 (8 of 24 = 1/3 of workload CPUs)
+	 *   Clean CPUs:  1,2,4,5,7,8,10,11,13,14,16,17,19,20,22,23 (16 CPUs)
+	 *
+	 * Thread breakdown (20 threads on 24+8 CPUs):
+	 *   2 ucache_nvm_N:  NVM-miss path workers (suspend/resume with readers)
+	 *   6 ucache_dram_N: DRAM-hit path workers (continuous compute)
+	 *   2 navy_reader_N: SSD read + wake worker back
+	 *   2 navy_writer_N: SSD write, fire-and-forget
+	 *   8 irq_gen_N:     softirq generators via UDP loopback + RPS
+	 *
+	 * Occupancy: 12 workload threads / 24 CPUs = 50% total, 8 workers / 24 = 33%
+	 * (Production ucache: ~130 workers / 252 CPUs = 52%)
+	 *
+	 * Nice values (for LAVD priority classification):
+	 *   ucache_worker: -5 (latency-critical hub)
+	 *   navy_reader:    0 (default)
+	 *   navy_writer:    5 (throughput-oriented, lowest priority)
+	 */
+	"global": {
+		"duration": 30,
+		"calibration": "CPU0",
+		"default_policy": "SCHED_OTHER",
+		"log_basename": "ucache_cartoon_wide",
+		"logdir": "./",
+		"softirq_packet_size": 64,
+		"softirq_target_cpus": [0, 3, 6, 9, 12, 15, 18, 21]
+	},
+	"tasks": {
+		/* ============================================================
+		 * NVM-miss path workers: paired 1:1 with navy_readers.
+		 * Pattern: DRAM lookup -> dispatch to reader -> suspend -> woken -> reply
+		 * Pinned to workload CPUs 0-23.
+		 * nice=-5: latency-critical, LAVD should prioritize these.
+		 * ============================================================ */
+		"ucache_nvm_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_lookup": { "run": 3000, "loop": 1 },
+				"nvm_dispatch": { "resume": "navy_reader_0", "loop": 1 },
+				"wait_nvm": { "suspend": "ucache_nvm_0", "loop": 1 },
+				"send_reply": { "run": 1000, "loop": 1 }
+			}
+		},
+		"ucache_nvm_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_lookup": { "run": 3000, "loop": 1 },
+				"nvm_dispatch": { "resume": "navy_reader_1", "loop": 1 },
+				"wait_nvm": { "suspend": "ucache_nvm_1", "loop": 1 },
+				"send_reply": { "run": 1000, "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * DRAM-hit path workers: continuous compute simulating high-rate
+		 * request processing. 3ms DRAM lookup per request, tight loop.
+		 * Two workers also periodically dispatch writes to navy_writers.
+		 * nice=-5: latency-critical, same as NVM-path workers.
+		 * ============================================================ */
+		"ucache_dram_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_work": { "run": 3000, "loop": 5 },
+				"write_dispatch": { "resume": "navy_writer_0", "loop": 1 }
+			}
+		},
+		"ucache_dram_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"phases": {
+				"dram_work": { "run": 3000, "loop": 5 },
+				"write_dispatch": { "resume": "navy_writer_1", "loop": 1 }
+			}
+		},
+		"ucache_dram_2": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 3000
+		},
+		"ucache_dram_3": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 3000
+		},
+		"ucache_dram_4": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 3000
+		},
+		"ucache_dram_5": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": -5,
+			"loop": -1,
+			"run": 3000
+		},
+
+		/* ============================================================
+		 * Navy readers: wait for NVM read dispatch, do SSD read, wake worker.
+		 * Paired 1:1 with ucache_nvm_N workers.
+		 * 100ms SSD read simulates NVM lookup latency.
+		 * nice=0: default priority (between workers and writers).
+		 * ============================================================ */
+		"navy_reader_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_reader_0", "loop": 1 },
+				"ssd_read": { "run": 100000, "loop": 1 },
+				"signal_done": { "resume": "ucache_nvm_0", "loop": 1 }
+			}
+		},
+		"navy_reader_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_reader_1", "loop": 1 },
+				"ssd_read": { "run": 100000, "loop": 1 },
+				"signal_done": { "resume": "ucache_nvm_1", "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * Navy writers: wait for write dispatch, do SSD write.
+		 * Fire-and-forget: no completion wakeup back to worker.
+		 * 200ms SSD write simulates NVM insert/eviction.
+		 * nice=5: lowest priority, throughput-oriented bulk writes.
+		 * ============================================================ */
+		"navy_writer_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": 5,
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_writer_0", "loop": 1 },
+				"ssd_write": { "run": 200000, "loop": 1 }
+			}
+		},
+		"navy_writer_1": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23],
+			"priority": 5,
+			"loop": -1,
+			"phases": {
+				"wait_job": { "suspend": "navy_writer_1", "loop": 1 },
+				"ssd_write": { "run": 200000, "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * Softirq generators: send UDP packets to loopback.
+		 * RPS steers NET_RX softirqs to CPUs 0,3,6,9,12,15,18,21
+		 * (~1/3 of 24 workload CPUs).
+		 * 8 generators (one per target CPU) pinned to CPUs 24-31.
+		 * 5ms softirq every 10ms = 50% duty cycle of IRQ generation.
+		 * SCHED_FIFO ensures consistent softirq rate regardless of
+		 * which scheduler is active (LAVD, EEVDF, etc).
+		 * ============================================================ */
+		"irq_gen_0": {
+			"cpus": [24],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig0", "period": 10000 }
+		},
+		"irq_gen_1": {
+			"cpus": [25],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig1", "period": 10000 }
+		},
+		"irq_gen_2": {
+			"cpus": [26],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig2", "period": 10000 }
+		},
+		"irq_gen_3": {
+			"cpus": [27],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig3", "period": 10000 }
+		},
+		"irq_gen_4": {
+			"cpus": [28],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig4", "period": 10000 }
+		},
+		"irq_gen_5": {
+			"cpus": [29],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig5", "period": 10000 }
+		},
+		"irq_gen_6": {
+			"cpus": [30],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig6", "period": 10000 }
+		},
+		"irq_gen_7": {
+			"cpus": [31],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
+			"loop": -1,
+			"softirq": 5000,
+			"timer": { "ref": "ig7", "period": 10000 }
+		}
+	}
+}
