@@ -239,6 +239,7 @@ fn run_phase_loop(
             local_resources,
             cumulative_slack: state.opts.cumulative_slack,
             t_first_ns,
+            continue_running: &state.continue_running,
         };
 
         let continue_fn = || state.continue_running.load(Ordering::Relaxed);

@@ -6,7 +6,8 @@
 
 use std::io::Write;
 use std::net::UdpSocket;
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use log::debug;
@@ -15,6 +16,9 @@ use nix::time::{clock_gettime, ClockId};
 use crate::engine::calibration::{loadwait, spin_wait_ns, NsPerLoop};
 use crate::types::{EventData, LogData, PhaseData, ResourceType, ThreadIndex};
 use crate::utils::timespec_to_nsec;
+
+/// How often blocking events (suspend, wait) poll the shutdown flag.
+const SHUTDOWN_POLL: Duration = Duration::from_millis(100);
 
 // ---------------------------------------------------------------------------
 // I/O and memory workloads
@@ -181,6 +185,9 @@ pub struct EventContext<'a> {
     pub cumulative_slack: bool,
     /// Absolute time of the first iteration start.
     pub t_first_ns: u64,
+    /// Global shutdown flag — checked by blocking events (suspend, wait)
+    /// to allow clean exit when the application duration expires.
+    pub continue_running: &'a AtomicBool,
 }
 
 // ---------------------------------------------------------------------------
@@ -253,7 +260,7 @@ pub fn run_event(
             run_event_timer(event, duration_usec, ldata, ctx, res_idx);
         }
         ResourceType::Wait => {
-            run_event_wait(ctx.resources, res_idx, dep_idx);
+            run_event_wait(ctx.resources, res_idx, dep_idx, ctx.continue_running);
         }
         ResourceType::Signal => {
             debug!("signal resource {res_idx}");
@@ -268,13 +275,13 @@ pub fn run_event(
             }
         }
         ResourceType::SigAndWait => {
-            run_event_sig_and_wait(ctx.resources, res_idx, dep_idx);
+            run_event_sig_and_wait(ctx.resources, res_idx, dep_idx, ctx.continue_running);
         }
         ResourceType::Barrier => {
             run_event_barrier(ctx.resources, res_idx);
         }
         ResourceType::Suspend => {
-            run_event_suspend(ctx.resources, res_idx, dep_idx);
+            run_event_suspend(ctx.resources, res_idx, dep_idx, ctx.continue_running);
         }
         ResourceType::Resume => {
             run_event_resume(ctx.resources, res_idx, dep_idx);
@@ -418,24 +425,34 @@ fn run_event_timer(
     }
 }
 
-fn run_event_wait(resources: &[ResourceHandle], res_idx: usize, dep_idx: usize) {
+fn run_event_wait(
+    resources: &[ResourceHandle],
+    res_idx: usize,
+    dep_idx: usize,
+    shutdown: &AtomicBool,
+) {
     debug!("wait resource {res_idx}");
     if let (Some(ResourceHandle::Condvar { cond, .. }), Some(ResourceHandle::Mutex(m))) =
         (resources.get(res_idx), resources.get(dep_idx))
     {
         let guard = m.lock().unwrap_or_else(|e| e.into_inner());
-        let _guard = cond.wait(guard).unwrap_or_else(|e| e.into_inner());
+        condvar_wait_or_shutdown(cond, guard, shutdown);
     }
 }
 
-fn run_event_sig_and_wait(resources: &[ResourceHandle], res_idx: usize, dep_idx: usize) {
+fn run_event_sig_and_wait(
+    resources: &[ResourceHandle],
+    res_idx: usize,
+    dep_idx: usize,
+    shutdown: &AtomicBool,
+) {
     debug!("signal and wait resource {res_idx}");
     if let (Some(ResourceHandle::Condvar { cond, .. }), Some(ResourceHandle::Mutex(m))) =
         (resources.get(res_idx), resources.get(dep_idx))
     {
         cond.notify_one();
         let guard = m.lock().unwrap_or_else(|e| e.into_inner());
-        let _guard = cond.wait(guard).unwrap_or_else(|e| e.into_inner());
+        condvar_wait_or_shutdown(cond, guard, shutdown);
     }
 }
 
@@ -454,14 +471,40 @@ fn run_event_barrier(resources: &[ResourceHandle], res_idx: usize) {
     }
 }
 
-fn run_event_suspend(resources: &[ResourceHandle], res_idx: usize, dep_idx: usize) {
+fn run_event_suspend(
+    resources: &[ResourceHandle],
+    res_idx: usize,
+    dep_idx: usize,
+    shutdown: &AtomicBool,
+) {
     debug!("suspend resource {res_idx}");
     if let (Some(ResourceHandle::Condvar { cond, .. }), Some(ResourceHandle::Mutex(m))) =
         (resources.get(res_idx), resources.get(dep_idx))
     {
         let guard = m.lock().unwrap_or_else(|e| e.into_inner());
-        let _guard = cond.wait(guard).unwrap_or_else(|e| e.into_inner());
-        // Guard is dropped here, releasing the mutex.
+        condvar_wait_or_shutdown(cond, guard, shutdown);
+    }
+}
+
+/// Wait on a condvar, but poll the shutdown flag every [`SHUTDOWN_POLL`].
+///
+/// Returns when either the condvar is signaled (by resume/signal) or the
+/// shutdown flag becomes false.  This prevents threads from hanging
+/// indefinitely when the application duration expires while they are
+/// blocked on a suspend or wait event.
+fn condvar_wait_or_shutdown<'a>(
+    cond: &Condvar,
+    mut guard: MutexGuard<'a, ()>,
+    shutdown: &AtomicBool,
+) {
+    loop {
+        let (g, result) = cond
+            .wait_timeout(guard, SHUTDOWN_POLL)
+            .unwrap_or_else(|e| e.into_inner());
+        guard = g;
+        if !result.timed_out() || !shutdown.load(Ordering::Relaxed) {
+            break;
+        }
     }
 }
 
@@ -557,6 +600,21 @@ mod tests {
     use super::*;
     use crate::engine::calibration::NsPerLoop;
 
+    /// Running flag for tests — always true (never shutting down).
+    static TEST_RUNNING: AtomicBool = AtomicBool::new(true);
+
+    fn test_ctx(resources: &[ResourceHandle]) -> EventContext<'_> {
+        EventContext {
+            thread_index: ThreadIndex(0),
+            ns_per_loop: NsPerLoop(100),
+            resources,
+            local_resources: &[],
+            cumulative_slack: false,
+            t_first_ns: 0,
+            continue_running: &TEST_RUNNING,
+        }
+    }
+
     #[test]
     fn lock_delta_values() {
         assert_eq!(LockDelta::NONE.0, 0);
@@ -643,14 +701,7 @@ mod tests {
 
         let mut ldata = LogData::default();
         let mut perf = 0u64;
-        let ctx = EventContext {
-            thread_index: ThreadIndex(0),
-            ns_per_loop: NsPerLoop(100),
-            resources: &[],
-            local_resources: &[],
-            cumulative_slack: false,
-            t_first_ns: 0,
-        };
+        let ctx = test_ctx(&[]);
 
         let delta = run_event(&event, false, &mut ldata, &mut perf, &ctx);
         assert_eq!(delta, LockDelta::NONE);
@@ -669,14 +720,7 @@ mod tests {
 
         let mut ldata = LogData::default();
         let mut perf = 0u64;
-        let ctx = EventContext {
-            thread_index: ThreadIndex(0),
-            ns_per_loop: NsPerLoop(100),
-            resources: &[],
-            local_resources: &[],
-            cumulative_slack: false,
-            t_first_ns: 0,
-        };
+        let ctx = test_ctx(&[]);
 
         let delta = run_event(&event, false, &mut ldata, &mut perf, &ctx);
         assert_eq!(delta, LockDelta::NONE);
@@ -695,14 +739,7 @@ mod tests {
 
         let mut ldata = LogData::default();
         let mut perf = 0u64;
-        let ctx = EventContext {
-            thread_index: ThreadIndex(0),
-            ns_per_loop: NsPerLoop(100),
-            resources: &[],
-            local_resources: &[],
-            cumulative_slack: false,
-            t_first_ns: 0,
-        };
+        let ctx = test_ctx(&[]);
 
         run_event(&event, false, &mut ldata, &mut perf, &ctx);
         // perf should be nonzero: 100 usec / 100 ns = 1
@@ -724,14 +761,7 @@ mod tests {
 
         let mut ldata = LogData::default();
         let mut perf = 0u64;
-        let ctx = EventContext {
-            thread_index: ThreadIndex(0),
-            ns_per_loop: NsPerLoop(100),
-            resources: &[],
-            local_resources: &[],
-            cumulative_slack: false,
-            t_first_ns: 0,
-        };
+        let ctx = test_ctx(&[]);
 
         run_event(&event, true, &mut ldata, &mut perf, &ctx);
         assert_eq!(perf, 0); // Dry run skips CPU burn.
@@ -769,14 +799,7 @@ mod tests {
         };
 
         let mut ldata = LogData::default();
-        let ctx = EventContext {
-            thread_index: ThreadIndex(0),
-            ns_per_loop: NsPerLoop(100),
-            resources: &[],
-            local_resources: &[],
-            cumulative_slack: false,
-            t_first_ns: 0,
-        };
+        let ctx = test_ctx(&[]);
 
         // Immediately signal stop.
         let perf = run_phase(&phase, &mut ldata, &ctx, || false);
@@ -821,14 +844,7 @@ mod tests {
 
         let mut ldata = LogData::default();
         let mut perf = 0u64;
-        let ctx = EventContext {
-            thread_index: ThreadIndex(0),
-            ns_per_loop: NsPerLoop(100),
-            resources: &[],
-            local_resources: &[],
-            cumulative_slack: false,
-            t_first_ns: 0,
-        };
+        let ctx = test_ctx(&[]);
 
         run_event(&event, false, &mut ldata, &mut perf, &ctx);
         // perf is 0 for clockonly mode (no calibrated work done).
