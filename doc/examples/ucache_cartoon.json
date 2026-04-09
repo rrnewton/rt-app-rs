@@ -169,27 +169,37 @@
 		 * RPS steers NET_RX softirqs to CPUs 0,2,4,6 (~1/3 of workload CPUs).
 		 * Pinned to dedicated CPUs 12-15 to avoid self-interference.
 		 * 5ms softirq every 10ms = 50% duty cycle of IRQ generation.
+		 * SCHED_FIFO ensures consistent softirq rate regardless of which
+		 * scheduler is active (LAVD, EEVDF, etc).
 		 * ============================================================ */
 		"irq_gen_0": {
 			"cpus": [12],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
 			"loop": -1,
 			"softirq": 5000,
 			"timer": { "ref": "ig0", "period": 10000 }
 		},
 		"irq_gen_1": {
 			"cpus": [13],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
 			"loop": -1,
 			"softirq": 5000,
 			"timer": { "ref": "ig1", "period": 10000 }
 		},
 		"irq_gen_2": {
 			"cpus": [14],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
 			"loop": -1,
 			"softirq": 5000,
 			"timer": { "ref": "ig2", "period": 10000 }
 		},
 		"irq_gen_3": {
 			"cpus": [15],
+			"policy": "SCHED_FIFO",
+			"priority": 1,
 			"loop": -1,
 			"softirq": 5000,
 			"timer": { "ref": "ig3", "period": 10000 }
