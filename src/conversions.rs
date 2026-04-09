@@ -56,6 +56,7 @@ impl From<&GlobalConfig> for AppOptions {
             io_device: Some(g.io_device.clone()),
             cumulative_slack: g.cumulative_slack,
             softirq_packet_size: g.softirq_packet_size,
+            softirq_rps_mask: g.softirq_rps_mask,
         }
     }
 }
@@ -269,10 +270,13 @@ pub fn build_resource_handles(
     resources: &ResourceTable,
     barrier_counter: &BarrierCounter,
     mem_buffer_size: usize,
+    softirq_packet_size: usize,
 ) -> Vec<ResourceHandle> {
     resources
         .iter()
-        .map(|rc| resource_config_to_handle(rc, barrier_counter, mem_buffer_size))
+        .map(|rc| {
+            resource_config_to_handle(rc, barrier_counter, mem_buffer_size, softirq_packet_size)
+        })
         .collect()
 }
 
@@ -280,6 +284,7 @@ fn resource_config_to_handle(
     rc: &ResourceConfig,
     barrier_counter: &BarrierCounter,
     mem_buffer_size: usize,
+    softirq_packet_size: usize,
 ) -> ResourceHandle {
     match rc.resource_type {
         ResourceType::Mutex | ResourceType::Lock | ResourceType::Unlock => {
@@ -318,10 +323,22 @@ fn resource_config_to_handle(
             fork_count: Mutex::new(0),
         },
         ResourceType::Softirq => {
+            use std::os::unix::io::AsRawFd;
             let socket = std::net::UdpSocket::bind("0.0.0.0:0")
                 .expect("cannot create UDP socket for softirq");
-            let target = std::net::SocketAddr::from(([127, 0, 0, 1], 39154));
-            ResourceHandle::Softirq { socket, target }
+            let fd = socket.as_raw_fd();
+            // Pre-build the sockaddr_in to avoid per-call conversion.
+            let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+            addr.sin_family = libc::AF_INET as libc::sa_family_t;
+            addr.sin_port = 39154u16.to_be();
+            addr.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
+            let buf = vec![0u8; softirq_packet_size];
+            ResourceHandle::Softirq {
+                fd,
+                addr,
+                _socket: socket,
+                buf,
+            }
         }
         _ => ResourceHandle::Mutex(Mutex::new(())),
     }

@@ -218,6 +218,29 @@ fn run_calibration(_config: &RtAppConfig, opts: &AppOptions) -> Result<NsPerLoop
 }
 
 // ---------------------------------------------------------------------------
+// RPS (Receive Packet Steering) configuration
+// ---------------------------------------------------------------------------
+
+/// Write the RPS CPU mask to the loopback interface, steering softirq
+/// processing to the specified CPUs.
+///
+/// Matches the C version's `init_softirq_resource()` which writes to
+/// `/sys/class/net/lo/queues/rx-0/rps_cpus`. Requires root and
+/// `CONFIG_RPS` in the kernel.
+fn configure_loopback_rps(rps_mask: u64) {
+    let mask_str = format!("{rps_mask:x}");
+    let path = "/sys/class/net/lo/queues/rx-0/rps_cpus";
+    match std::fs::write(path, &mask_str) {
+        Ok(()) => {
+            log::info!("configured loopback RPS: rps_cpus=0x{mask_str}");
+        }
+        Err(e) => {
+            log::error!("cannot write rps_cpus for loopback (requires root and CONFIG_RPS): {e}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Engine state construction
 // ---------------------------------------------------------------------------
 
@@ -231,7 +254,19 @@ fn build_engine_state(
 
     // Build resource handles
     let mem_buffer_size = opts.mem_buffer_size.unwrap_or(4 * 1024 * 1024);
-    let resources = build_resource_handles(&config.resources, &barrier_counter, mem_buffer_size);
+    let resources = build_resource_handles(
+        &config.resources,
+        &barrier_counter,
+        mem_buffer_size,
+        opts.softirq_packet_size,
+    );
+
+    // Configure RPS (Receive Packet Steering) for loopback if softirq_target_cpus
+    // were specified. This steers softirq processing to the target CPUs, matching
+    // the C version's init_softirq_resource() behavior.
+    if opts.softirq_rps_mask != 0 {
+        configure_loopback_rps(opts.softirq_rps_mask);
+    }
 
     // Get application start time
     let t_start = clock_gettime(ClockId::CLOCK_MONOTONIC)

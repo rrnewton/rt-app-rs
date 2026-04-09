@@ -573,6 +573,10 @@ pub struct AppOptions {
     /// UDP packet size for softirq events (bytes).
     #[serde(default = "default_softirq_packet_size")]
     pub softirq_packet_size: usize,
+    /// Bitmask of CPUs to steer softirq processing to via RPS.
+    /// Built from `softirq_target_cpus` in the global config.
+    #[serde(default)]
+    pub softirq_rps_mask: u64,
 }
 
 fn default_policy() -> SchedulingPolicy {

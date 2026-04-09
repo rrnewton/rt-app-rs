@@ -51,17 +51,25 @@ pub fn memload(buf: &mut [u8], mut count: usize) {
 /// Send UDP packets on loopback for the specified duration, generating
 /// NET_RX softirq pressure.
 ///
-/// Corresponds to `softirqload()` in the C original.
+/// Corresponds to `softirqload()` in the C original. Uses raw `sendto`
+/// syscall with a pre-built sockaddr to avoid Rust's `UdpSocket::send_to()`
+/// overhead (SocketAddr → sockaddr conversion on each call).
 fn softirqload(
     duration_usec: u64,
-    socket: &UdpSocket,
-    target: &std::net::SocketAddr,
-    packet_size: usize,
+    fd: std::os::unix::io::RawFd,
+    addr: &libc::sockaddr_in,
+    buf: &[u8],
 ) {
-    let buf = vec![0u8; packet_size];
     let start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+    let ptr = buf.as_ptr().cast::<libc::c_void>();
+    let len = buf.len();
+    let addr_ptr = (addr as *const libc::sockaddr_in).cast::<libc::sockaddr>();
+    let addr_len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
     loop {
-        let _ = socket.send_to(&buf, target);
+        // SAFETY: buf is a valid slice; fd is a UDP socket; addr is a valid sockaddr_in.
+        unsafe {
+            libc::sendto(fd, ptr, len, 0, addr_ptr, addr_len);
+        }
         let now = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
         let elapsed_ns = timespec_to_nsec(&now).wrapping_sub(timespec_to_nsec(&start));
         if elapsed_ns / 1_000 >= duration_usec {
@@ -119,9 +127,18 @@ pub enum ResourceHandle {
         fork_count: Mutex<u32>,
     },
     /// A UDP socket for softirq generation.
+    ///
+    /// Stores a raw fd and pre-built `sockaddr_in` to avoid per-call
+    /// address conversion overhead. The `buf` is a pre-allocated packet
+    /// buffer sized to `softirq_packet_size`.
     Softirq {
-        socket: UdpSocket,
-        target: std::net::SocketAddr,
+        fd: std::os::unix::io::RawFd,
+        /// Pre-built loopback destination address.
+        addr: libc::sockaddr_in,
+        /// Keep the socket alive so the fd remains valid.
+        _socket: UdpSocket,
+        /// Pre-allocated send buffer.
+        buf: Vec<u8>,
     },
 }
 
@@ -164,8 +181,6 @@ pub struct EventContext<'a> {
     pub cumulative_slack: bool,
     /// Absolute time of the first iteration start.
     pub t_first_ns: u64,
-    /// UDP packet size for softirq events (bytes).
-    pub softirq_packet_size: usize,
 }
 
 // ---------------------------------------------------------------------------
@@ -485,14 +500,14 @@ fn run_event_softirq(
     res_idx: usize,
     duration_usec: u64,
     ldata: &mut LogData,
-    ctx: &EventContext<'_>,
+    _ctx: &EventContext<'_>,
 ) {
     debug!("softirq {duration_usec}");
     ldata.cumulative_duration_usec += duration_usec;
 
     let start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
-    if let Some(ResourceHandle::Softirq { socket, target }) = resources.get(res_idx) {
-        softirqload(duration_usec, socket, target, ctx.softirq_packet_size);
+    if let Some(ResourceHandle::Softirq { fd, addr, buf, .. }) = resources.get(res_idx) {
+        softirqload(duration_usec, *fd, addr, buf);
     }
     let end = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
     let elapsed_ns = timespec_to_nsec(&end).wrapping_sub(timespec_to_nsec(&start));
@@ -635,7 +650,6 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
-            softirq_packet_size: 64,
         };
 
         let delta = run_event(&event, false, &mut ldata, &mut perf, &ctx);
@@ -662,7 +676,6 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
-            softirq_packet_size: 64,
         };
 
         let delta = run_event(&event, false, &mut ldata, &mut perf, &ctx);
@@ -689,7 +702,6 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
-            softirq_packet_size: 64,
         };
 
         run_event(&event, false, &mut ldata, &mut perf, &ctx);
@@ -719,7 +731,6 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
-            softirq_packet_size: 64,
         };
 
         run_event(&event, true, &mut ldata, &mut perf, &ctx);
@@ -765,7 +776,6 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
-            softirq_packet_size: 64,
         };
 
         // Immediately signal stop.
@@ -818,7 +828,6 @@ mod tests {
             local_resources: &[],
             cumulative_slack: false,
             t_first_ns: 0,
-            softirq_packet_size: 64,
         };
 
         run_event(&event, false, &mut ldata, &mut perf, &ctx);

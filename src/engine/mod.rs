@@ -239,7 +239,6 @@ fn run_phase_loop(
             local_resources,
             cumulative_slack: state.opts.cumulative_slack,
             t_first_ns,
-            softirq_packet_size: state.opts.softirq_packet_size,
         };
 
         let continue_fn = || state.continue_running.load(Ordering::Relaxed);
@@ -666,6 +665,7 @@ mod tests {
                 io_device: None,
                 cumulative_slack: false,
                 softirq_packet_size: 64,
+                softirq_rps_mask: 0,
             },
             t_zero_ns: Mutex::new(None),
             t_start_ns: 0,
