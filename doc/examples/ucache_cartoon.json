@@ -20,6 +20,11 @@
 	 *   2 navy_reader_N: SSD read + wake worker back
 	 *   2 navy_writer_N: SSD write, fire-and-forget
 	 *   4 irq_gen_N:     softirq generators via UDP loopback + RPS
+	 *
+	 * Nice values (for LAVD priority classification):
+	 *   ucache_worker: -5 (latency-critical hub)
+	 *   navy_reader:    0 (default)
+	 *   navy_writer:    5 (throughput-oriented, lowest priority)
 	 */
 	"global": {
 		"duration": 30,
@@ -35,9 +40,11 @@
 		 * NVM-miss path workers: paired 1:1 with navy_readers.
 		 * Pattern: DRAM lookup -> dispatch to reader -> suspend -> woken -> reply
 		 * Pinned to first 12 CPUs to concentrate load.
+		 * nice=-5: latency-critical, LAVD should prioritize these.
 		 * ============================================================ */
 		"ucache_nvm_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_lookup": { "run": 3000, "loop": 1 },
@@ -48,6 +55,7 @@
 		},
 		"ucache_nvm_1": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_lookup": { "run": 3000, "loop": 1 },
@@ -61,9 +69,11 @@
 		 * DRAM-hit path workers: continuous compute simulating high-rate
 		 * request processing. 3ms DRAM lookup per request, tight loop.
 		 * Two workers also periodically dispatch writes to navy_writers.
+		 * nice=-5: latency-critical, same as NVM-path workers.
 		 * ============================================================ */
 		"ucache_dram_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_work": { "run": 3000, "loop": 5 },
@@ -72,6 +82,7 @@
 		},
 		"ucache_dram_1": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_work": { "run": 3000, "loop": 5 },
@@ -80,21 +91,25 @@
 		},
 		"ucache_dram_2": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"run": 3000
 		},
 		"ucache_dram_3": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"run": 3000
 		},
 		"ucache_dram_4": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"run": 3000
 		},
 		"ucache_dram_5": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": -5,
 			"loop": -1,
 			"run": 3000
 		},
@@ -103,6 +118,7 @@
 		 * Navy readers: wait for NVM read dispatch, do SSD read, wake worker.
 		 * Paired 1:1 with ucache_nvm_N workers.
 		 * 100ms SSD read simulates NVM lookup latency.
+		 * nice=0: default priority (between workers and writers).
 		 * ============================================================ */
 		"navy_reader_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
@@ -127,9 +143,11 @@
 		 * Navy writers: wait for write dispatch, do SSD write.
 		 * Fire-and-forget: no completion wakeup back to worker.
 		 * 200ms SSD write simulates NVM insert/eviction.
+		 * nice=5: lowest priority, throughput-oriented bulk writes.
 		 * ============================================================ */
 		"navy_writer_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": 5,
 			"loop": -1,
 			"phases": {
 				"wait_job": { "suspend": "navy_writer_0", "loop": 1 },
@@ -138,6 +156,7 @@
 		},
 		"navy_writer_1": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+			"priority": 5,
 			"loop": -1,
 			"phases": {
 				"wait_job": { "suspend": "navy_writer_1", "loop": 1 },
