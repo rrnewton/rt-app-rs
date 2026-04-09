@@ -553,9 +553,14 @@ fn parse_softirq_event(
         .as_i64()
         .ok_or_else(|| ConfigError::InvalidEventValue(key.to_owned(), "expected integer"))?;
 
+    // Each task gets its own socket so the OS assigns a unique ephemeral
+    // source port.  RPS hashes the 4-tuple (src_ip, src_port, dst_ip,
+    // dst_port), so different source ports distribute NET_RX softirqs
+    // across target CPUs instead of all landing on the same one.
+    let res_name = format!("softirq_socket_{}", ctx.task_name);
     let idx = ctx
         .resources
-        .get_or_create("softirq_socket", ResourceType::Softirq);
+        .get_or_create(&res_name, ResourceType::Softirq);
 
     Ok(EventConfig {
         key: key.to_owned(),

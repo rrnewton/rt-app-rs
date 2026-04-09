@@ -327,10 +327,14 @@ fn resource_config_to_handle(
             let socket = std::net::UdpSocket::bind("0.0.0.0:0")
                 .expect("cannot create UDP socket for softirq");
             let fd = socket.as_raw_fd();
-            // Pre-build the sockaddr_in to avoid per-call conversion.
+            // Each softirq resource gets a unique destination port so the
+            // RPS hash (over the 4-tuple: src_ip, src_port, dst_ip, dst_port)
+            // distributes packets to different target CPUs.  Without this,
+            // all generators hash to the same 1-2 CPUs.
+            let dest_port = 39154u16 + rc.index.0 as u16;
             let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
             addr.sin_family = libc::AF_INET as libc::sa_family_t;
-            addr.sin_port = 39154u16.to_be();
+            addr.sin_port = dest_port.to_be();
             addr.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
             let buf = vec![0u8; softirq_packet_size];
             ResourceHandle::Softirq {
