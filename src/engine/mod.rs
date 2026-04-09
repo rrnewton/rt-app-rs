@@ -19,9 +19,10 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use log::{debug, error, info};
+use log::{debug, error, info, warn};
 use nix::time::{clock_gettime, ClockId};
 
+use crate::affinity;
 use crate::types::{
     AppOptions, LogData, SchedData, SchedulingPolicy, ThreadData, ThreadIndex, TimingPoint,
 };
@@ -223,8 +224,40 @@ fn run_phase_loop(
     let mut thread_loop: i32 = 0;
     let target_loops = tdata.loop_count;
 
+    // Convert task-level CPU affinity to an nix CpuSet for sched_setaffinity.
+    let task_affinity = if tdata.cpu_data.cpus.is_empty() {
+        None
+    } else {
+        match affinity::CpuSetData::from_cpus(tdata.cpu_data.cpus.iter().copied()) {
+            Ok(cs) => Some(cs),
+            Err(e) => {
+                warn!("[{index}] failed to build task CPU set: {e}");
+                None
+            }
+        }
+    };
+    // Track current affinity to avoid redundant syscalls.
+    let mut current_affinity: Option<affinity::CpuSetData> = None;
+
     while state.continue_running.load(Ordering::Relaxed) && thread_loop != target_loops {
         let pdata = &tdata.phases[phase_idx];
+
+        // Apply CPU affinity (phase > task > default), matching C rt-app's
+        // set_thread_affinity() call at the top of each phase iteration.
+        let phase_affinity = if pdata.cpu_data.cpus.is_empty() {
+            None
+        } else {
+            affinity::CpuSetData::from_cpus(pdata.cpu_data.cpus.iter().copied()).ok()
+        };
+        match affinity::set_thread_affinity(
+            index.0 as u32,
+            phase_affinity.as_ref(),
+            task_affinity.as_ref(),
+            current_affinity.as_ref(),
+        ) {
+            Ok(active) => current_affinity = Some(active),
+            Err(e) => warn!("[{index}] failed to set CPU affinity: {e}"),
+        }
 
         debug!("[{index}] thread_loop={thread_loop} phase={phase_idx} phase_loop={phase_loop}");
 
