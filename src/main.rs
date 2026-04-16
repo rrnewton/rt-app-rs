@@ -144,7 +144,8 @@ fn run(cli: &Cli) -> Result<(), AppError> {
     let mut opts = AppOptions::from(&config.global);
 
     // Apply CLI overrides for precise-spin and log-sample-rate.
-    opts.precise_spin = cli.precise_spin;
+    // precise-spin is now the DEFAULT — only disabled when --calibrated is passed.
+    opts.precise_spin = !cli.calibrated;
     opts.log_sample_rate = cli.log_sample_rate;
 
     // Step 3.5: Install signal handlers EARLY (before calibration, which

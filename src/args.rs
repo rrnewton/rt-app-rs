@@ -188,12 +188,21 @@ pub struct Cli {
     pub softirq_period: u64,
 
     /// Use precise clock-based spinning for "run" events instead of calibrated
-    /// busy-loop counting. This matches purerust's spin_loop() approach:
-    /// spin on clock_gettime(MONOTONIC) until the requested duration elapses.
-    /// Eliminates calibration inaccuracy and reduces per-iteration overhead,
-    /// resulting in higher CPU utilization that matches production workloads.
+    /// busy-loop counting. This is the DEFAULT mode: spins on
+    /// clock_gettime(MONOTONIC) until the requested duration elapses.
+    /// Eliminates calibration inaccuracy, skips the 8s calibration phase,
+    /// and produces CPU utilization that matches production workloads.
+    /// Kept as an explicit flag for backward compatibility; has no effect
+    /// since precise-spin is now the default.
     #[arg(long = "precise-spin")]
     pub precise_spin: bool,
+
+    /// Use legacy calibrated busy-loop counting for "run" events instead of
+    /// clock-based spinning. Requires an 8-second calibration phase at startup.
+    /// Only needed for backward compatibility with C rt-app behavior or when
+    /// you specifically need the ldexp-based FP instruction mix.
+    #[arg(long = "calibrated", conflicts_with = "precise_spin")]
+    pub calibrated: bool,
 
     /// Log sampling rate: only record one TimingPoint every N phase iterations.
     /// Reduces per-iteration overhead from timing/logging. Default: 1 (log every
