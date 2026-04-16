@@ -577,6 +577,16 @@ pub struct AppOptions {
     /// Built from `softirq_target_cpus` in the global config.
     #[serde(default)]
     pub softirq_rps_mask: u64,
+    /// Use precise clock-based spinning for run events instead of calibrated loops.
+    #[serde(default)]
+    pub precise_spin: bool,
+    /// Log sampling rate: record 1 TimingPoint per N iterations (0 = disable logging).
+    #[serde(default = "default_log_sample_rate")]
+    pub log_sample_rate: u32,
+}
+
+fn default_log_sample_rate() -> u32 {
+    1
 }
 
 fn default_policy() -> SchedulingPolicy {
@@ -620,6 +630,8 @@ pub struct TimingPoint {
     pub end_time_nsec: u64,
     /// Relative start time from application start (nsec).
     pub rel_start_time_nsec: u64,
+    /// CPU ID where this iteration ran (from sched_getcpu).
+    pub cpu_id: i32,
 }
 
 /// Accumulated per-thread log statistics.

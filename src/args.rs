@@ -147,8 +147,62 @@ pub struct Cli {
     )]
     pub print_template: Option<TemplateFormat>,
 
+    /// Run in IRQ-stress-only mode: generate softirqs without any workload threads.
+    ///
+    /// Requires --irq-cpus and --target-cpus. Generates SCHED_FIFO irq_gen threads
+    /// that send UDP packets to loopback, steering NET_RX softirqs via RPS to the
+    /// target CPUs. Use with a separate workload process (e.g., the pure Rust reproducer).
+    ///
+    /// Example: rtapp --irq-only --irq-cpus 12,13,14,15 --target-cpus 0,2,4,6 --duration 60
+    #[arg(long = "irq-only")]
+    pub irq_only: bool,
+
+    /// CPUs to pin IRQ generator threads to (one thread per CPU).
+    /// Only used with --irq-only.
+    #[arg(long = "irq-cpus", value_delimiter = ',', requires = "irq_only")]
+    pub irq_cpus: Vec<u32>,
+
+    /// CPUs to steer NET_RX softirqs to via RPS.
+    /// Only used with --irq-only.
+    #[arg(long = "target-cpus", value_delimiter = ',', requires = "irq_only")]
+    pub target_cpus: Vec<u32>,
+
+    /// Duration in seconds for --irq-only mode.
+    #[arg(long = "duration", default_value_t = 30, requires = "irq_only")]
+    pub duration: u32,
+
+    /// Softirq burst duration in microseconds (per timer period).
+    #[arg(
+        long = "softirq-duration",
+        default_value_t = 5000,
+        requires = "irq_only"
+    )]
+    pub softirq_duration: u64,
+
+    /// Timer period in microseconds between softirq bursts.
+    #[arg(
+        long = "softirq-period",
+        default_value_t = 10000,
+        requires = "irq_only"
+    )]
+    pub softirq_period: u64,
+
+    /// Use precise clock-based spinning for "run" events instead of calibrated
+    /// busy-loop counting. This matches purerust's spin_loop() approach:
+    /// spin on clock_gettime(MONOTONIC) until the requested duration elapses.
+    /// Eliminates calibration inaccuracy and reduces per-iteration overhead,
+    /// resulting in higher CPU utilization that matches production workloads.
+    #[arg(long = "precise-spin")]
+    pub precise_spin: bool,
+
+    /// Log sampling rate: only record one TimingPoint every N phase iterations.
+    /// Reduces per-iteration overhead from timing/logging. Default: 1 (log every
+    /// iteration). Set to 0 to disable logging entirely.
+    #[arg(long = "log-sample-rate", default_value_t = 1)]
+    pub log_sample_rate: u32,
+
     /// Path to a JSON or YAML task-set description file, or "-" to read from stdin.
-    #[arg(value_name = "CONFIG", required_unless_present = "print_template")]
+    #[arg(value_name = "CONFIG", required_unless_present_any = ["print_template", "irq_only"])]
     config: Option<String>,
 }
 

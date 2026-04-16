@@ -23,7 +23,9 @@ use log::{debug, error, info, warn};
 use nix::time::{clock_gettime, ClockId};
 
 use rt_app_rs::args::{Cli, ConfigSource};
-use rt_app_rs::config::{parse_config, parse_config_stdin, ConfigError, RtAppConfig};
+use rt_app_rs::config::{
+    parse_config, parse_config_stdin, parse_config_str, ConfigError, RtAppConfig,
+};
 use rt_app_rs::conversions::{
     build_resource_handles, log_capacity_from_config, task_config_to_thread_data, BarrierCounter,
 };
@@ -93,20 +95,25 @@ enum AppError {
 
 fn run(cli: &Cli) -> Result<(), AppError> {
     // Step 1: Parse configuration
-    let config = match cli.config_source() {
-        Some(ConfigSource::File(path)) => {
-            info!("loading configuration from {}", path.display());
-            parse_config(Path::new(&path))?
-        }
-        Some(ConfigSource::Stdin) => {
-            info!("loading configuration from stdin");
-            parse_config_stdin()?
-        }
-        None => {
-            return Err(AppError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "no configuration file specified",
-            )));
+    let config = if cli.irq_only {
+        info!("generating IRQ-stress-only configuration");
+        build_irq_only_config(cli)?
+    } else {
+        match cli.config_source() {
+            Some(ConfigSource::File(path)) => {
+                info!("loading configuration from {}", path.display());
+                parse_config(Path::new(&path))?
+            }
+            Some(ConfigSource::Stdin) => {
+                info!("loading configuration from stdin");
+                parse_config_stdin()?
+            }
+            None => {
+                return Err(AppError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "no configuration file specified",
+                )));
+            }
         }
     };
 
@@ -134,7 +141,16 @@ fn run(cli: &Cli) -> Result<(), AppError> {
     );
 
     // Step 3: Convert config to runtime types
-    let opts = AppOptions::from(&config.global);
+    let mut opts = AppOptions::from(&config.global);
+
+    // Apply CLI overrides for precise-spin and log-sample-rate.
+    opts.precise_spin = cli.precise_spin;
+    opts.log_sample_rate = cli.log_sample_rate;
+
+    // Step 3.5: Install signal handlers EARLY (before calibration, which
+    // can take 8+ seconds). The handler sets SHUTDOWN_REQUESTED; the
+    // monitor thread (started in step 6) bridges it to engine state.
+    install_signal_handlers_early();
 
     // Step 4: Run calibration
     let ns_per_loop = run_calibration(&config, &opts)?;
@@ -144,8 +160,8 @@ fn run(cli: &Cli) -> Result<(), AppError> {
     let state = build_engine_state(&config, opts, ns_per_loop)?;
     let state = Arc::new(state);
 
-    // Step 6: Install signal handlers
-    install_signal_handlers(&state);
+    // Step 6: Start monitor thread (bridges SHUTDOWN_REQUESTED → continue_running)
+    start_shutdown_monitor(&state);
 
     // Step 7: Spawn worker threads
     let log_capacity = log_capacity_from_config(&config.global);
@@ -177,6 +193,14 @@ fn run_calibration(_config: &RtAppConfig, opts: &AppOptions) -> Result<NsPerLoop
     if let Some(ns) = opts.calib_ns_per_loop {
         info!("using provided calibration: {} ns/loop", ns);
         return Ok(NsPerLoop(ns as u32));
+    }
+
+    // If precise_spin is enabled, calibration is unnecessary — run events
+    // use clock-based spinning instead of calibrated loop counts.
+    // Use a dummy value (1) since it won't be used for actual computation.
+    if opts.precise_spin {
+        info!("precise-spin mode: skipping calibration (not needed)");
+        return Ok(NsPerLoop(1));
     }
 
     // Run calibration
@@ -279,6 +303,8 @@ fn build_engine_state(
         running_threads: AtomicI32::new(0),
         ns_per_loop,
         resources,
+        precise_spin: opts.precise_spin,
+        log_sample_rate: opts.log_sample_rate,
         opts,
         t_zero_ns: Mutex::new(None),
         t_start_ns,
@@ -289,21 +315,37 @@ fn build_engine_state(
 // Signal handling
 // ---------------------------------------------------------------------------
 
-/// Global flag for signal-hook to set. We use a static AtomicBool because
-/// signal handlers must be able to access the flag without holding any locks.
+/// Global flag set by signal handlers. Checked by the monitor thread.
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 
-fn install_signal_handlers(state: &Arc<EngineState>) {
-    // Use signal-hook's flag registration which is designed for this use case
-    // This registers the flag to be set when any of these signals arrive
-    let signals = [
-        signal_hook::consts::SIGINT,
-        signal_hook::consts::SIGTERM,
-        signal_hook::consts::SIGHUP,
-        signal_hook::consts::SIGQUIT,
-    ];
+extern "C" fn sigterm_handler(_sig: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
+    // Write a marker to stderr so we can confirm the handler was called.
+    // write() is async-signal-safe.
+    unsafe {
+        let msg = b"[SIGTERM caught]\n";
+        libc::write(2, msg.as_ptr() as *const libc::c_void, msg.len());
+    }
+}
 
-    // Spawn a monitoring thread that checks for signals and updates engine state
+fn install_signal_handlers_early() {
+    // Install signal handlers using raw libc sigaction BEFORE calibration.
+    // Calibration can take 8+ seconds; without early handlers, SIGTERM
+    // during calibration kills the process with the default action.
+    unsafe {
+        for &sig in &[libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGQUIT] {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = sigterm_handler as *const () as usize;
+            sa.sa_flags = 0;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(sig, &sa, std::ptr::null_mut());
+        }
+    }
+    debug!("signal handlers installed for SIGINT, SIGTERM, SIGHUP, SIGQUIT");
+}
+
+fn start_shutdown_monitor(state: &Arc<EngineState>) {
+    // Bridge the signal flag to engine state. Spawned after state is built.
     let state_clone = Arc::clone(state);
     thread::spawn(move || {
         while state_clone.continue_running.load(Ordering::Relaxed) {
@@ -315,24 +357,6 @@ fn install_signal_handlers(state: &Arc<EngineState>) {
             thread::sleep(Duration::from_millis(50));
         }
     });
-
-    // Register signals to set our global flag
-    for sig in signals {
-        // Use unsafe low_level::register to set our static flag
-        // SAFETY: We're only setting an AtomicBool which is async-signal-safe
-        if let Err(e) = unsafe {
-            signal_hook::low_level::register(sig, || {
-                SHUTDOWN_REQUESTED.store(true, Ordering::SeqCst);
-            })
-        } {
-            warn!(
-                "failed to register signal handler for signal {}: {}",
-                sig, e
-            );
-        }
-    }
-
-    debug!("signal handlers installed for SIGINT, SIGTERM, SIGHUP, SIGQUIT");
 }
 
 // ---------------------------------------------------------------------------
@@ -479,4 +503,83 @@ mod tests {
         assert_eq!(opts.calib_ns_per_loop, Some(100));
         assert!(opts.gnuplot);
     }
+}
+
+// ---------------------------------------------------------------------------
+// IRQ-only mode config generation
+// ---------------------------------------------------------------------------
+
+/// Build an `RtAppConfig` containing only IRQ generator tasks from CLI flags.
+///
+/// Generates one SCHED_FIFO irq_gen thread per `--irq-cpus` entry, each pinned
+/// to its CPU and producing softirq bursts at the configured rate. RPS steering
+/// is configured via `--target-cpus`.
+fn build_irq_only_config(cli: &Cli) -> Result<RtAppConfig, AppError> {
+    if cli.irq_cpus.is_empty() {
+        return Err(AppError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "--irq-only requires --irq-cpus (e.g., --irq-cpus 12,13,14,15)",
+        )));
+    }
+    if cli.target_cpus.is_empty() {
+        return Err(AppError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "--irq-only requires --target-cpus (e.g., --target-cpus 0,2,4,6)",
+        )));
+    }
+
+    let target_cpus_json: String = cli
+        .target_cpus
+        .iter()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let mut tasks = String::new();
+    for (i, &cpu) in cli.irq_cpus.iter().enumerate() {
+        if i > 0 {
+            tasks.push_str(",\n");
+        }
+        tasks.push_str(&format!(
+            r#"        "irq_gen_{i}": {{
+            "cpus": [{cpu}],
+            "policy": "SCHED_FIFO",
+            "priority": 1,
+            "loop": -1,
+            "softirq": {softirq_dur},
+            "timer": {{ "ref": "ig{i}", "period": {softirq_period} }}
+        }}"#,
+            softirq_dur = cli.softirq_duration,
+            softirq_period = cli.softirq_period,
+        ));
+    }
+
+    let json = format!(
+        r#"{{
+    "global": {{
+        "duration": {duration},
+        "calibration": "CPU0",
+        "default_policy": "SCHED_OTHER",
+        "softirq_packet_size": 64,
+        "softirq_target_cpus": [{target_cpus}]
+    }},
+    "tasks": {{
+{tasks}
+    }}
+}}"#,
+        duration = cli.duration,
+        target_cpus = target_cpus_json,
+    );
+
+    info!(
+        "IRQ-only config: {} generators on CPUs {:?}, targeting CPUs {:?}, {}us/{}/us, {}s",
+        cli.irq_cpus.len(),
+        cli.irq_cpus,
+        cli.target_cpus,
+        cli.softirq_duration,
+        cli.softirq_period,
+        cli.duration,
+    );
+
+    parse_config_str(&json).map_err(AppError::Config)
 }

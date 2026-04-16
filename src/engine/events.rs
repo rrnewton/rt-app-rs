@@ -63,16 +63,24 @@ fn softirqload(
     fd: std::os::unix::io::RawFd,
     addr: &libc::sockaddr_in,
     buf: &[u8],
+    shutdown: &AtomicBool,
 ) {
     let start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
     let ptr = buf.as_ptr().cast::<libc::c_void>();
     let len = buf.len();
     let addr_ptr = (addr as *const libc::sockaddr_in).cast::<libc::sockaddr>();
     let addr_len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    let mut count: u32 = 0;
     loop {
         // SAFETY: buf is a valid slice; fd is a UDP socket; addr is a valid sockaddr_in.
         unsafe {
             libc::sendto(fd, ptr, len, 0, addr_ptr, addr_len);
+        }
+        count += 1;
+        // Check shutdown every 256 packets (~25us at typical send rate)
+        // to allow prompt exit on SIGTERM without per-packet overhead.
+        if count & 0xFF == 0 && !shutdown.load(Ordering::Relaxed) {
+            break;
         }
         let now = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
         let elapsed_ns = timespec_to_nsec(&now).wrapping_sub(timespec_to_nsec(&start));
@@ -188,6 +196,8 @@ pub struct EventContext<'a> {
     /// Global shutdown flag — checked by blocking events (suspend, wait)
     /// to allow clean exit when the application duration expires.
     pub continue_running: &'a AtomicBool,
+    /// Use precise clock-based spinning for run events instead of calibrated loops.
+    pub precise_spin: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +264,14 @@ pub fn run_event(
         }
         ResourceType::Sleep => {
             debug!("sleep {duration_usec}");
+            let before = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+            let before_ns = timespec_to_nsec(&before);
+            let expected_wake_ns = before_ns + duration_usec * 1_000;
             std::thread::sleep(event.duration);
+            let after = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+            let after_ns = timespec_to_nsec(&after);
+            let wu_lat_ns = after_ns.saturating_sub(expected_wake_ns);
+            ldata.wakeup_latency_usec += wu_lat_ns / 1_000;
         }
         ResourceType::Timer | ResourceType::TimerUnique => {
             run_event_timer(event, duration_usec, ldata, ctx, res_idx);
@@ -323,9 +340,18 @@ fn run_event_run(duration_usec: u64, ldata: &mut LogData, perf: &mut u64, ctx: &
     ldata.cumulative_duration_usec += duration_usec;
 
     let start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
-    *perf += loadwait(duration_usec, ctx.ns_per_loop);
-    let end = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
 
+    if ctx.precise_spin {
+        // Precise clock-based spinning: spin on clock_gettime until the
+        // requested duration elapses. Matches purerust's spin_loop() approach
+        // and avoids calibration inaccuracy.
+        spin_wait_ns(duration_usec * 1_000);
+        *perf += duration_usec; // approximate perf counter
+    } else {
+        *perf += loadwait(duration_usec, ctx.ns_per_loop);
+    }
+
+    let end = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
     let elapsed_ns = timespec_to_nsec(&end).wrapping_sub(timespec_to_nsec(&start));
     ldata.duration_usec += elapsed_ns / 1_000;
 }
@@ -543,14 +569,14 @@ fn run_event_softirq(
     res_idx: usize,
     duration_usec: u64,
     ldata: &mut LogData,
-    _ctx: &EventContext<'_>,
+    ctx: &EventContext<'_>,
 ) {
     debug!("softirq {duration_usec}");
     ldata.cumulative_duration_usec += duration_usec;
 
     let start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
     if let Some(ResourceHandle::Softirq { fd, addr, buf, .. }) = resources.get(res_idx) {
-        softirqload(duration_usec, *fd, addr, buf);
+        softirqload(duration_usec, *fd, addr, buf, ctx.continue_running);
     }
     let end = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
     let elapsed_ns = timespec_to_nsec(&end).wrapping_sub(timespec_to_nsec(&start));
@@ -612,6 +638,7 @@ mod tests {
             cumulative_slack: false,
             t_first_ns: 0,
             continue_running: &TEST_RUNNING,
+            precise_spin: false,
         }
     }
 

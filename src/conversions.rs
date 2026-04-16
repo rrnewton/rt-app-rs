@@ -57,6 +57,8 @@ impl From<&GlobalConfig> for AppOptions {
             cumulative_slack: g.cumulative_slack,
             softirq_packet_size: g.softirq_packet_size,
             softirq_rps_mask: g.softirq_rps_mask,
+            precise_spin: false,
+            log_sample_rate: 1,
         }
     }
 }

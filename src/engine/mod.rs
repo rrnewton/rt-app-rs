@@ -58,6 +58,10 @@ pub struct EngineState {
     pub resources: Vec<ResourceHandle>,
     /// Application-wide options.
     pub opts: AppOptions,
+    /// Use clock-based spinning for run events (from --precise-spin).
+    pub precise_spin: bool,
+    /// Log sampling rate (from --log-sample-rate).
+    pub log_sample_rate: u32,
     /// Time reference (t_zero): set by the first thread.
     pub t_zero_ns: Mutex<Option<u64>>,
     /// Application start time.
@@ -194,6 +198,20 @@ pub fn thread_body(args: ThreadBodyArgs) {
     if let Some(ref tb) = timings {
         let mut stdout = std::io::stdout().lock();
         let _ = tb.flush_to(&mut stdout);
+
+        // Write per-thread log file if logdir is configured.
+        if let Some(ref logdir) = state.opts.logdir {
+            let basename = state.opts.logbasename.as_deref().unwrap_or("rt-app");
+            match crate::gnuplot::setup_thread_logging(logdir, basename, &thread_name) {
+                Ok(mut file) => {
+                    let _ = timing::write_log_header(&mut file);
+                    let _ = tb.flush_to(&mut file);
+                }
+                Err(e) => {
+                    debug!("[{index}] could not create log file: {e}");
+                }
+            }
+        }
     }
 
     // Gnuplot output.
@@ -223,6 +241,8 @@ fn run_phase_loop(
     let mut phase_loop: i32 = 0;
     let mut thread_loop: i32 = 0;
     let target_loops = tdata.loop_count;
+    let log_sample_rate = state.log_sample_rate;
+    let mut iteration_count: u64 = 0;
 
     // Convert task-level CPU affinity to an nix CpuSet for sched_setaffinity.
     let task_affinity = if tdata.cpu_data.cpus.is_empty() {
@@ -262,8 +282,17 @@ fn run_phase_loop(
         debug!("[{index}] thread_loop={thread_loop} phase={phase_idx} phase_loop={phase_loop}");
 
         let mut ldata = LogData::default();
-        let t_start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
-        let t_start_ns = timespec_to_nsec(&t_start);
+
+        // Only do start/end timing when we'll actually log this iteration.
+        let should_log = log_sample_rate > 0
+            && (iteration_count % u64::from(log_sample_rate) == 0);
+
+        let t_start_ns = if should_log {
+            let t_start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+            timespec_to_nsec(&t_start)
+        } else {
+            0
+        };
 
         let ctx = EventContext {
             thread_index: index,
@@ -273,20 +302,24 @@ fn run_phase_loop(
             cumulative_slack: state.opts.cumulative_slack,
             t_first_ns,
             continue_running: &state.continue_running,
+            precise_spin: state.precise_spin,
         };
 
         let continue_fn = || state.continue_running.load(Ordering::Relaxed);
         ldata.perf_usec = events::run_phase(pdata, &mut ldata, &ctx, continue_fn);
 
-        let t_end = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
-        let t_end_ns = timespec_to_nsec(&t_end);
+        if should_log {
+            let t_end = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
+            let t_end_ns = timespec_to_nsec(&t_end);
 
-        let point = build_timing_point(index, t_start_ns, t_end_ns, state.t_start_ns, &ldata);
+            let point = build_timing_point(index, t_start_ns, t_end_ns, state.t_start_ns, &ldata);
 
-        if let Some(ref mut tb) = timings {
-            tb.push(point);
+            if let Some(ref mut tb) = timings {
+                tb.push(point);
+            }
         }
 
+        iteration_count += 1;
         advance_phase_loop(&mut phase_idx, &mut phase_loop, &mut thread_loop, tdata);
     }
 }
@@ -301,6 +334,10 @@ fn build_timing_point(
     let period_ns = t_end_ns.saturating_sub(t_start_ns);
     let rel_start_ns = t_start_ns.saturating_sub(app_start_ns);
 
+    // SAFETY: sched_getcpu() is always safe to call, returns the CPU the
+    // calling thread is currently running on, or -1 on error.
+    let cpu_id = unsafe { libc::sched_getcpu() };
+
     TimingPoint {
         index: index.0 as u32,
         perf_usec: ldata.perf_usec,
@@ -313,6 +350,7 @@ fn build_timing_point(
         cumulative_duration_usec: ldata.cumulative_duration_usec,
         cumulative_period_usec: ldata.cumulative_period_usec,
         wakeup_latency_usec: ldata.wakeup_latency_usec,
+        cpu_id,
     }
 }
 
@@ -683,6 +721,8 @@ mod tests {
             running_threads: AtomicI32::new(0),
             ns_per_loop: NsPerLoop(100),
             resources: Vec::new(),
+            precise_spin: false,
+            log_sample_rate: 1,
             opts: AppOptions {
                 lock_pages: false,
                 policy: SchedulingPolicy::Other,
@@ -700,6 +740,8 @@ mod tests {
                 cumulative_slack: false,
                 softirq_packet_size: 64,
                 softirq_rps_mask: 0,
+                precise_spin: false,
+                log_sample_rate: 1,
             },
             t_zero_ns: Mutex::new(None),
             t_start_ns: 0,
