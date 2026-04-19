@@ -1,0 +1,75 @@
+{
+	/*
+	 * Production-scale cache cartoon workload — 16 workers + background hogs.
+	 *
+	 * Matches ucache_purerust defaults exactly:
+	 *   16 cache_workers: run(250us) + sleep(110us) = 360us period, 69% util
+	 *    2 ssd_readers:   run(35us)  + sleep(250us) = 285us period, 12% util
+	 *    2 ssd_writers:   run(22us)  + sleep(198us) = 220us period, 10% util
+	 *    4 background_hogs: run(200us) + sleep(750us) = 950us period, 21% util each
+	 *                       Aggregate: 7% of 12 CPUs (matches production audit)
+	 *
+	 * Background hogs model the ~7% misc CPU work seen in production:
+	 *   TAO workers (~2.5%), ThriftSrv, Falcon, kworkers (~4%).
+	 *   They run at nice=+10 (low priority) and are NOT pinned to specific CPUs.
+	 *
+	 * CPU layout (16 CPUs, pinned mode):
+	 *   CPUs 0-11:  workload threads + background hogs (12 CPUs)
+	 *   CPUs 16-19: SCHED_FIFO softirq generators (4 CPUs, separate L3)
+	 *   RPS targets: CPUs 0,2,4,6 (4 of 12 = 1/3 of workload CPUs)
+	 *
+	 * Note: CPU affinity is overridden at runtime by the experiment runner.
+	 * The cpus arrays here are defaults for standalone use.
+	 */
+	"global": {
+		"duration": 30,
+		"calibration": "CPU0",
+		"default_policy": "SCHED_OTHER",
+		"log_basename": "cache_prodscale_16w",
+		"logdir": "logs/",
+		"log_size": "file",
+		"softirq_packet_size": 64,
+		"softirq_target_cpus": [0, 2, 4, 6]
+	},
+	"tasks": {
+		/* cache_worker (×16): run=250us, sleep=110us, period=360us */
+		"cache_worker_0":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_1":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_2":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_3":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_4":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_5":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_6":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_7":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_8":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_9":  { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_10": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_11": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_12": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_13": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_14": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+		"cache_worker_15": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 250, "loop": 1 }, "idle": { "sleep": 110, "loop": 1 } } },
+
+		/* ssd_reader (×2): run=35us, sleep=250us, period=285us */
+		"ssd_reader_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 35, "loop": 1 }, "idle": { "sleep": 250, "loop": 1 } } },
+		"ssd_reader_1": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 35, "loop": 1 }, "idle": { "sleep": 250, "loop": 1 } } },
+
+		/* ssd_writer (×2): run=22us, sleep=198us, period=220us */
+		"ssd_writer_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 22, "loop": 1 }, "idle": { "sleep": 198, "loop": 1 } } },
+		"ssd_writer_1": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 22, "loop": 1 }, "idle": { "sleep": 198, "loop": 1 } } },
+
+		/* background_hog (×4): run=200us, sleep=750us, period=950us, nice=+10
+		 * Models ~7% aggregate background CPU (TAO, ThriftSrv, Falcon, kworkers).
+		 * NOT pinned — competes for scheduling on all work CPUs. */
+		"background_hog_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "nice": 10, "loop": -1, "phases": { "work": { "run": 200, "loop": 1 }, "idle": { "sleep": 750, "loop": 1 } } },
+		"background_hog_1": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "nice": 10, "loop": -1, "phases": { "work": { "run": 200, "loop": 1 }, "idle": { "sleep": 750, "loop": 1 } } },
+		"background_hog_2": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "nice": 10, "loop": -1, "phases": { "work": { "run": 200, "loop": 1 }, "idle": { "sleep": 750, "loop": 1 } } },
+		"background_hog_3": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "nice": 10, "loop": -1, "phases": { "work": { "run": 200, "loop": 1 }, "idle": { "sleep": 750, "loop": 1 } } },
+
+		/* Softirq generators (×4): 5ms burst every 10ms on CPUs 16-19 (separate L3) */
+		"irq_gen_0": { "cpus": [16], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig0", "period": 10000 } },
+		"irq_gen_1": { "cpus": [17], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig1", "period": 10000 } },
+		"irq_gen_2": { "cpus": [18], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig2", "period": 10000 } },
+		"irq_gen_3": { "cpus": [19], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig3", "period": 10000 } }
+	}
+}

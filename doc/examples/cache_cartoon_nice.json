@@ -1,0 +1,63 @@
+{
+	/*
+	 * Level 2: Nice-value hinted cache cartoon workload.
+	 *
+	 * IDENTICAL to cache_cartoon_calibrated.json except for nice values:
+	 *   ssd_reader:   nice=-10  (priority field = -10, SCHED_OTHER)
+	 *   cache_worker: nice=-5   (priority field = -5,  SCHED_OTHER)
+	 *   ssd_writer:   nice=5    (priority field = 5,   SCHED_OTHER)
+	 *
+	 * PURPOSE: Correct LAVD's latency criticality misclassification.
+	 * Without hints, LAVD thinks ssd_writer is more latency-critical
+	 * (higher wake rate). With nice=-10, ssd_reader gets scx.weight ~325
+	 * (3.25x over nice=0 baseline of 100), boosting its lat_cri in LAVD.
+	 *
+	 * Expected result: ssd_reader gets higher lat_cri, better CPU placement,
+	 * and lower wake-to-run latency under LAVD+IRQ.
+	 */
+	"global": {
+		"duration": 30,
+		"calibration": "CPU0",
+		"default_policy": "SCHED_OTHER",
+		"log_basename": "cache_nice",
+		"logdir": "./",
+		"log_size": 10000,
+		"softirq_packet_size": 64,
+		"softirq_target_cpus": [0, 2, 4, 6]
+	},
+	"tasks": {
+		/* ============================================================
+		 * cache_worker threads (8): nice=-5
+		 * scx.weight ~179 (1.79x boost over nice=0)
+		 * ============================================================ */
+		"cache_worker_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_1": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_2": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_3": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_4": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_5": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_6": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_7": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -5, "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+
+		/* ============================================================
+		 * ssd_reader (1): nice=-10
+		 * scx.weight ~325 (3.25x boost over nice=0)
+		 * This is the ACTUAL latency-critical thread.
+		 * ============================================================ */
+		"ssd_reader_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": -10, "loop": -1, "phases": { "compute": { "run": 350, "loop": 1 }, "idle": { "sleep": 2500, "loop": 1 } } },
+
+		/* ============================================================
+		 * ssd_writer (1): nice=5
+		 * scx.weight ~56 (0.56x — deprioritized as bulk throughput)
+		 * ============================================================ */
+		"ssd_writer_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "priority": 5, "loop": -1, "phases": { "compute": { "run": 220, "loop": 1 }, "idle": { "sleep": 1980, "loop": 1 } } },
+
+		/* ============================================================
+		 * Softirq generators: identical to calibrated config.
+		 * ============================================================ */
+		"irq_gen_0": { "cpus": [12], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig0", "period": 10000 } },
+		"irq_gen_1": { "cpus": [13], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig1", "period": 10000 } },
+		"irq_gen_2": { "cpus": [14], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig2", "period": 10000 } },
+		"irq_gen_3": { "cpus": [15], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig3", "period": 10000 } }
+	}
+}

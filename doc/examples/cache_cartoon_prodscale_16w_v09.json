@@ -1,0 +1,1283 @@
+{
+  "global": {
+    "duration": 30,
+    "calibration": "CPU0",
+    "default_policy": "SCHED_OTHER",
+    "log_basename": "cache_prodscale_16w",
+    "logdir": "logs/",
+    "log_size": "file",
+    "softirq_packet_size": 64,
+    "softirq_target_cpus": [
+      0,
+      2,
+      4,
+      6
+    ]
+  },
+  "tasks": {
+    "cache_worker_0": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_1": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_2": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_3": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_4": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_5": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_6": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_7": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_8": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_9": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_10": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_11": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_12": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_13": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_14": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "cache_worker_15": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 250,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 110,
+          "loop": 1
+        }
+      }
+    },
+    "ssd_reader_0": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 35,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 250,
+          "loop": 1
+        }
+      }
+    },
+    "ssd_reader_1": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 35,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 250,
+          "loop": 1
+        }
+      }
+    },
+    "ssd_writer_0": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 22,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 198,
+          "loop": 1
+        }
+      }
+    },
+    "ssd_writer_1": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 22,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 198,
+          "loop": 1
+        }
+      }
+    },
+    "irq_gen_0": {
+      "cpus": [
+        16
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig0",
+        "period": 10000
+      }
+    },
+    "irq_gen_1": {
+      "cpus": [
+        17
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig1",
+        "period": 10000
+      }
+    },
+    "irq_gen_2": {
+      "cpus": [
+        18
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig2",
+        "period": 10000
+      }
+    },
+    "irq_gen_3": {
+      "cpus": [
+        19
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig3",
+        "period": 10000
+      }
+    },
+    "background_hog_0": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_1": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_2": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_3": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_4": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_5": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_6": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_7": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_8": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_9": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_10": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_11": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_12": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_13": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_14": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_15": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_16": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_17": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_18": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_19": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_20": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_21": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_22": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    },
+    "background_hog_23": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "nice": 10,
+      "loop": -1,
+      "phases": {
+        "work": {
+          "run": 50,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 950,
+          "loop": 1
+        }
+      }
+    }
+  }
+}

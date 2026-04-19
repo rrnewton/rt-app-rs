@@ -24,7 +24,7 @@
 		"duration": 30,
 		"calibration": "CPU0",
 		"default_policy": "SCHED_OTHER",
-		"log_basename": "ucache_wakes",
+		"log_basename": "cache_wakes",
 		"logdir": "./",
 		"softirq_packet_size": 64,
 		"softirq_target_cpus": [0, 2, 4, 6]

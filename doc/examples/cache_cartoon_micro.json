@@ -1,8 +1,8 @@
 {
 	/*
-	 * Micro-burst ucache cartoon: short compute phases for latency testing.
+	 * Micro-burst cache cartoon: short compute phases for latency testing.
 	 *
-	 * KEY: Production ucache has 3µs DRAM-hit paths. A 50µs IRQ is only
+	 * KEY: Production cache has 3µs DRAM-hit paths. A 50µs IRQ is only
 	 * 10% of a 500µs compute but 17x of a 3µs one. Short compute makes
 	 * IRQ disruption proportionally much worse, and generates far more
 	 * scheduling decisions (select_cpu calls) per second.
@@ -17,15 +17,15 @@
 	 *   IRQ targets: CPUs 0,2,4,6 (~1/3 of workload CPUs)
 	 *
 	 * Nice values:
-	 *   ucache_worker: -5 (latency-critical)
-	 *   navy_reader:    0 (default)
-	 *   navy_writer:    5 (throughput-oriented)
+	 *   cache_worker: -5 (latency-critical)
+	 *   ssd_reader:    0 (default)
+	 *   ssd_writer:    5 (throughput-oriented)
 	 */
 	"global": {
 		"duration": 30,
 		"calibration": "CPU0",
 		"default_policy": "SCHED_OTHER",
-		"log_basename": "ucache_micro",
+		"log_basename": "cache_micro",
 		"logdir": "./",
 		"log_size": 100,
 		"softirq_packet_size": 64,
@@ -36,70 +36,70 @@
 		 * Micro-burst NVM workers: 50µs compute + suspend/resume cycle.
 		 * Each wake triggers select_cpu in the scheduler.
 		 * ============================================================ */
-		"ucache_nvm_0": {
+		"cache_worker_nvm_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_lookup": { "run": 50, "loop": 1 },
-				"nvm_dispatch": { "resume": "navy_reader_0", "loop": 1 },
-				"wait_nvm": { "suspend": "ucache_nvm_0", "loop": 1 },
+				"nvm_dispatch": { "resume": "ssd_reader_0", "loop": 1 },
+				"wait_nvm": { "suspend": "cache_worker_nvm_0", "loop": 1 },
 				"send_reply": { "run": 10, "loop": 1 }
 			}
 		},
-		"ucache_nvm_1": {
+		"cache_worker_nvm_1": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_lookup": { "run": 50, "loop": 1 },
-				"nvm_dispatch": { "resume": "navy_reader_1", "loop": 1 },
-				"wait_nvm": { "suspend": "ucache_nvm_1", "loop": 1 },
+				"nvm_dispatch": { "resume": "ssd_reader_1", "loop": 1 },
+				"wait_nvm": { "suspend": "cache_worker_nvm_1", "loop": 1 },
 				"send_reply": { "run": 10, "loop": 1 }
 			}
 		},
 
 		/* ============================================================
 		 * Micro-burst DRAM workers: 50µs compute in tight loop.
-		 * Two also dispatch to navy_writers.
+		 * Two also dispatch to ssd_writers.
 		 * ============================================================ */
-		"ucache_dram_0": {
+		"cache_worker_dram_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_work": { "run": 50, "loop": 5 },
-				"write_dispatch": { "resume": "navy_writer_0", "loop": 1 }
+				"write_dispatch": { "resume": "ssd_writer_0", "loop": 1 }
 			}
 		},
-		"ucache_dram_1": {
+		"cache_worker_dram_1": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
 			"phases": {
 				"dram_work": { "run": 50, "loop": 5 },
-				"write_dispatch": { "resume": "navy_writer_1", "loop": 1 }
+				"write_dispatch": { "resume": "ssd_writer_1", "loop": 1 }
 			}
 		},
-		"ucache_dram_2": {
+		"cache_worker_dram_2": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
 			"run": 50
 		},
-		"ucache_dram_3": {
+		"cache_worker_dram_3": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
 			"run": 50
 		},
-		"ucache_dram_4": {
+		"cache_worker_dram_4": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
 			"run": 50
 		},
-		"ucache_dram_5": {
+		"cache_worker_dram_5": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": -5,
 			"loop": -1,
@@ -109,43 +109,43 @@
 		/* ============================================================
 		 * Navy readers: 50µs SSD read stub (fast for high wake rate).
 		 * ============================================================ */
-		"navy_reader_0": {
+		"ssd_reader_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"loop": -1,
 			"phases": {
-				"wait_job": { "suspend": "navy_reader_0", "loop": 1 },
+				"wait_job": { "suspend": "ssd_reader_0", "loop": 1 },
 				"ssd_read": { "run": 50, "loop": 1 },
-				"signal_done": { "resume": "ucache_nvm_0", "loop": 1 }
+				"signal_done": { "resume": "cache_worker_nvm_0", "loop": 1 }
 			}
 		},
-		"navy_reader_1": {
+		"ssd_reader_1": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"loop": -1,
 			"phases": {
-				"wait_job": { "suspend": "navy_reader_1", "loop": 1 },
+				"wait_job": { "suspend": "ssd_reader_1", "loop": 1 },
 				"ssd_read": { "run": 50, "loop": 1 },
-				"signal_done": { "resume": "ucache_nvm_1", "loop": 1 }
+				"signal_done": { "resume": "cache_worker_nvm_1", "loop": 1 }
 			}
 		},
 
 		/* ============================================================
 		 * Navy writers: 100µs write stub, fire-and-forget.
 		 * ============================================================ */
-		"navy_writer_0": {
+		"ssd_writer_0": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": 5,
 			"loop": -1,
 			"phases": {
-				"wait_job": { "suspend": "navy_writer_0", "loop": 1 },
+				"wait_job": { "suspend": "ssd_writer_0", "loop": 1 },
 				"ssd_write": { "run": 100, "loop": 1 }
 			}
 		},
-		"navy_writer_1": {
+		"ssd_writer_1": {
 			"cpus": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 			"priority": 5,
 			"loop": -1,
 			"phases": {
-				"wait_job": { "suspend": "navy_writer_1", "loop": 1 },
+				"wait_job": { "suspend": "ssd_writer_1", "loop": 1 },
 				"ssd_write": { "run": 100, "loop": 1 }
 			}
 		},

@@ -72,11 +72,12 @@ pub fn timespec_diff_nsec(t1: &TimeSpec, t2: &TimeSpec) -> i64 {
 
 /// Write a [`TimingPoint`] as a single columnar line to the given writer.
 ///
-/// Format matches the C original so that existing analysis scripts still work.
+/// Format matches the C original so that existing analysis scripts still work,
+/// with an additional `cpu` column appended.
 pub fn log_timing<W: Write>(writer: &mut W, t: &TimingPoint) -> io::Result<()> {
     writeln!(
         writer,
-        "{:>4} {:>8} {:>8} {:>8} {:>15} {:>15} {:>15} {:>10} {:>10} {:>10} {:>10}",
+        "{:>4} {:>8} {:>8} {:>8} {:>15} {:>15} {:>15} {:>10} {:>10} {:>10} {:>10} {:>4}",
         t.index,
         t.perf_usec,
         t.duration_usec,
@@ -88,6 +89,7 @@ pub fn log_timing<W: Write>(writer: &mut W, t: &TimingPoint) -> io::Result<()> {
         t.cumulative_duration_usec,
         t.cumulative_period_usec,
         t.wakeup_latency_usec,
+        t.cpu_id,
     )
 }
 
@@ -258,6 +260,7 @@ mod tests {
             cumulative_duration_usec: 300,
             cumulative_period_usec: 2000,
             wakeup_latency_usec: 10,
+            cpu_id: 42,
         };
         let mut buf = Vec::new();
         log_timing(&mut buf, &tp).unwrap();

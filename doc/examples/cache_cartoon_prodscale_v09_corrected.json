@@ -4,7 +4,7 @@
     "calibration": "CPU0",
     "default_policy": "SCHED_OTHER",
     "log_basename": "cache_prodscale",
-    "logdir": "./",
+    "logdir": "logs/",
     "log_size": 100,
     "softirq_packet_size": 64,
     "softirq_target_cpus": [

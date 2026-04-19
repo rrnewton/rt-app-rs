@@ -1,0 +1,105 @@
+{
+	/*
+	 * Production-calibrated cache cartoon workload.
+	 *
+	 * Derived from real Perfetto traces (EEVDF & LAVD) of Meta's cache service.
+	 * See ai_docs/cache_irq/TRACE_CALIBRATION.md for source metrics.
+	 *
+	 * PRODUCTION FACTS:
+	 *   252 cache_worker threads, 32 ssd_reader, 32 ssd_writer
+	 *   All at nice=0 (priority 120) — NO priority differentiation
+	 *   cache_worker avg slice: ~250us (P50: 140us)
+	 *   ssd_reader   avg slice: ~35us  (P50: 25us)
+	 *   ssd_writer   avg slice: ~22us  (P50: 13us)
+	 *   No CPU pinning (threads spread across all 316 CPUs)
+	 *
+	 * SCALED CARTOON (16 CPUs, time-scaled for simulator tractability):
+	 *   Thread ratio 252:32:32 ≈ 8:1:1 → 8 workers : 1 reader : 1 writer
+	 *   12 workload CPUs + 4 IRQ generator CPUs
+	 *   Compute duration RATIOS preserved exactly (7.1 : 1 : 0.63)
+	 *   Wake frequency ordering preserved (reader < writer — the key asymmetry)
+	 *   Utilization levels match production (~69% worker, ~12% reader, ~10% writer)
+	 *   Total CPU load: 8 × 0.69 + 1 × 0.12 + 1 × 0.10 = 5.74 of 12 CPUs = 48%
+	 *
+	 * WAKE FREQUENCY (scaled for simulator):
+	 *   cache_worker: run(2500) + sleep(1100) = 3.6ms period, 69% util
+	 *   ssd_reader:   run(350) + sleep(2500) = 2.85ms period, 12% util
+	 *   ssd_writer:   run(220) + sleep(1980) = 2.2ms period, 10% util
+	 *
+	 * CRITICAL FOR LAVD BUG:
+	 *   ssd_reader wakes LESS frequently than ssd_writer (~351 vs ~455/s).
+	 *   LAVD uses wake frequency for latency criticality classification.
+	 *   ssd_writer's HIGHER wake rate makes LAVD classify it as MORE
+	 *   latency-critical, even though it's just bulk throughput work.
+	 *   This triggers LAVD's IRQ avoidance for the wrong thread type.
+	 *
+	 * KEY DIFFERENCES FROM PRIOR CARTOONS:
+	 *   1. All threads at nice=0 (production reality vs artificial nice=-5/0/5)
+	 *   2. Compute ratios from real traces, not guesses (7:1:0.6 not 30:1000:2000)
+	 *   3. Wake frequency asymmetry matches production (writer > reader)
+	 *   4. Thread count ratio matches production (8:1:1)
+	 *
+	 * CPU layout (16 CPUs):
+	 *   CPUs 0-11:  workload threads (12 CPUs, no pinning)
+	 *   CPUs 12-15: SCHED_FIFO softirq generators (4 CPUs, pinned)
+	 *   RPS targets: CPUs 0,2,4,6 (4 of 12 = 1/3 of workload CPUs)
+	 */
+	"global": {
+		"duration": 30,
+		"calibration": "CPU0",
+		"default_policy": "SCHED_OTHER",
+		"log_basename": "cache_calibrated",
+		"logdir": "./",
+		"log_size": 100,
+		"softirq_packet_size": 64,
+		"softirq_target_cpus": [0, 2, 4, 6]
+	},
+	"tasks": {
+		/* ============================================================
+		 * cache_worker threads (8): production ratio 252/32 ≈ 8x navy
+		 * run(2500) + sleep(1100) = 3600us period
+		 * Utilization: 2500/3600 = 69% per thread
+		 * Total: 8 × 0.69 = 5.5 of 12 CPUs = 46%
+		 *
+		 * nice=0 (matches production — all threads at priority 120)
+		 * ============================================================ */
+		"cache_worker_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_1": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_2": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_3": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_4": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_5": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_6": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_7": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+
+		/* ============================================================
+		 * ssd_reader (1): production ratio 32/32 = 1x ssd_writer
+		 * run(350) + sleep(2500) = 2850us period
+		 * Utilization: 350/2850 = 12.3% per thread
+		 *
+		 * Wakes LESS frequently than ssd_writer (351 < 455/s).
+		 * LAVD misclassifies the higher-wake-rate writer as more
+		 * latency-critical and steers IT away from IRQ CPUs instead.
+		 * ============================================================ */
+		"ssd_reader_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 350, "loop": 1 }, "idle": { "sleep": 2500, "loop": 1 } } },
+
+		/* ============================================================
+		 * ssd_writer (1): production ratio 32/32 = 1x ssd_reader
+		 * run(220) + sleep(1980) = 2200us period
+		 * Utilization: 220/2200 = 10% per thread
+		 *
+		 * Wakes MORE frequently than ssd_reader despite being bulk work.
+		 * ============================================================ */
+		"ssd_writer_0": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 220, "loop": 1 }, "idle": { "sleep": 1980, "loop": 1 } } },
+
+		/* ============================================================
+		 * Softirq generators: 4 SCHED_FIFO threads on CPUs 12-15.
+		 * RPS steers NET_RX to CPUs 0,2,4,6 (1/3 of workload CPUs).
+		 * 5ms softirq every 10ms = 50% duty cycle.
+		 * ============================================================ */
+		"irq_gen_0": { "cpus": [12], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig0", "period": 10000 } },
+		"irq_gen_1": { "cpus": [13], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig1", "period": 10000 } },
+		"irq_gen_2": { "cpus": [14], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig2", "period": 10000 } },
+		"irq_gen_3": { "cpus": [15], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig3", "period": 10000 } }
+	}
+}

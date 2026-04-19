@@ -99,7 +99,7 @@ impl TimingBuffer {
 pub fn write_log_header<W: Write>(writer: &mut W) -> io::Result<()> {
     writeln!(
         writer,
-        "#idx {:>8} {:>8} {:>8} {:>15} {:>15} {:>15} {:>10} {:>10} {:>10} {:>10}",
+        "#idx {:>8} {:>8} {:>8} {:>15} {:>15} {:>15} {:>10} {:>10} {:>10} {:>10} {:>4}",
         "perf",
         "run",
         "period",
@@ -109,7 +109,8 @@ pub fn write_log_header<W: Write>(writer: &mut W) -> io::Result<()> {
         "slack",
         "c_duration",
         "c_period",
-        "wu_lat"
+        "wu_lat",
+        "cpu"
     )
 }
 

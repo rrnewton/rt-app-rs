@@ -1,0 +1,149 @@
+{
+	/*
+	 * Production-calibrated cache cartoon with WAKE CHAINS.
+	 *
+	 * Critical difference from cache_cartoon_calibrated.json:
+	 * This config models the full request/response critical path:
+	 *   cache_worker_0 → Wake(ssd_reader) → [reader SSD read] → Wake(cache_worker_0)
+	 *
+	 * Without this wake chain, the cartoon doesn't model the actual critical
+	 * path and wake_freq/wait_freq values are wrong for LAVD classification.
+	 *
+	 * THREAD ROLES:
+	 *   cache_worker_0:    Wake-chain representative. Models the full request
+	 *                      cycle: DRAM lookup → dispatch SSD read → WAIT for
+	 *                      completion → dispatch SSD write → sleep until next
+	 *                      request. This thread has correct wake_freq (wakes
+	 *                      reader + writer) and wait_freq (suspends for reader).
+	 *
+	 *   cache_worker_1..7: Independent run+sleep background load. These model
+	 *                      the DRAM-hit path (no SSD involvement) and provide
+	 *                      realistic CPU contention.
+	 *
+	 *   ssd_reader_0:      Suspended until woken by worker_0. Does SSD read,
+	 *                      then wakes worker_0 back (completion signal).
+	 *                      Has wake_freq > 0 (wakes worker each cycle).
+	 *
+	 *   ssd_writer_0:      Suspended until woken by worker_0. Does SSD write,
+	 *                      NO completion wake (fire-and-forget).
+	 *                      Has wake_freq = 0.
+	 *
+	 * PRODUCTION CALIBRATION (from TRACE_CALIBRATION.md):
+	 *   cache_worker: 252 threads, ~250us avg slice, ~2778 wakes/s
+	 *   ssd_reader:   32 threads, ~35us avg slice, ~3509 wakes/s
+	 *   ssd_writer:   32 threads, ~22us avg slice, ~4545 wakes/s
+	 *   All nice=0 (priority 120)
+	 *
+	 * SCALED (16 CPUs, 10x time scale):
+	 *   cache_worker:  run(2500us) + sleep(1100us) = 3600us period, 69% util
+	 *   ssd_reader:    run(350us)  — woken by worker, not periodic
+	 *   ssd_writer:    run(220us)  — woken by worker, not periodic
+	 *
+	 * EXPECTED LAVD CLASSIFICATION (with wake chains):
+	 *   cache_worker_0: HIGHEST lat_cri (high wake_freq + high wait_freq)
+	 *   ssd_reader_0:   MODERATE lat_cri (wakes worker back, short runtime)
+	 *   ssd_writer_0:   LOWEST lat_cri  (never wakes anyone, fire-and-forget)
+	 *   cache_worker_1..7: MODERATE lat_cri (periodic sleep/wake, no wake chains)
+	 */
+	"global": {
+		"duration": 30,
+		"calibration": "CPU0",
+		"default_policy": "SCHED_OTHER",
+		"log_basename": "cache_wakechain",
+		"logdir": "./",
+		"log_size": "file",
+		"softirq_packet_size": 64,
+		"softirq_target_cpus": [0, 2, 4, 6]
+	},
+	"tasks": {
+		/* ============================================================
+		 * cache_worker_0: WAKE CHAIN REPRESENTATIVE
+		 *
+		 * Models the full NVM-miss request/response cycle:
+		 *   1. DRAM lookup (run 2500us)
+		 *   2. Dispatch SSD read (resume ssd_reader_0)
+		 *   3. Wait for completion (suspend self)
+		 *   4. [woken by ssd_reader_0 after SSD read completes]
+		 *   5. Dispatch SSD write (resume ssd_writer_0) — fire-and-forget
+		 *   6. Sleep until next request (sleep 1100us)
+		 *
+		 * This thread correctly generates:
+		 *   - wake_freq: wakes ssd_reader + ssd_writer each cycle
+		 *   - wait_freq: suspends each cycle (waiting for reader)
+		 * ============================================================ */
+		"cache_worker_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11],
+			"loop": -1,
+			"phases": {
+				"dram_lookup":      { "run": 2500, "loop": 1 },
+				"dispatch_read":    { "resume": "ssd_reader_0", "loop": 1 },
+				"wait_read_done":   { "suspend": "cache_worker_0", "loop": 1 },
+				"dispatch_write":   { "resume": "ssd_writer_0", "loop": 1 },
+				"next_request":     { "sleep": 1100, "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * cache_worker_1..7: DRAM-HIT BACKGROUND LOAD
+		 *
+		 * Independent run+sleep — models the majority of requests that
+		 * hit DRAM cache and don't need SSD access. Provides realistic
+		 * CPU contention for the wake-chain worker and reader/writer.
+		 *
+		 * Same timing as calibrated: run(2500) + sleep(1100) = 69% util
+		 * ============================================================ */
+		"cache_worker_1": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_2": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_3": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_4": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_5": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_6": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+		"cache_worker_7": { "cpus": [0,1,2,3,4,5,6,7,8,9,10,11], "loop": -1, "phases": { "compute": { "run": 2500, "loop": 1 }, "idle": { "sleep": 1100, "loop": 1 } } },
+
+		/* ============================================================
+		 * ssd_reader_0: REQUEST/RESPONSE SSD READ
+		 *
+		 * Suspended until woken by cache_worker_0.
+		 * Does SSD read (350us), then wakes worker_0 back.
+		 * This COMPLETION WAKE is the critical missing piece:
+		 *   - Creates wake_freq for ssd_reader (it wakes worker each cycle)
+		 *   - Allows measuring end-to-end request latency through worker_0
+		 * ============================================================ */
+		"ssd_reader_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11],
+			"loop": -1,
+			"phases": {
+				"wait_job":     { "suspend": "ssd_reader_0", "loop": 1 },
+				"ssd_read":     { "run": 350, "loop": 1 },
+				"signal_done":  { "resume": "cache_worker_0", "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * ssd_writer_0: FIRE-AND-FORGET SSD WRITE
+		 *
+		 * Suspended until woken by cache_worker_0.
+		 * Does SSD write (220us), NO completion wake.
+		 * Writer should have ZERO wake_freq — it never wakes anyone.
+		 * ============================================================ */
+		"ssd_writer_0": {
+			"cpus": [0,1,2,3,4,5,6,7,8,9,10,11],
+			"loop": -1,
+			"phases": {
+				"wait_job":     { "suspend": "ssd_writer_0", "loop": 1 },
+				"ssd_write":    { "run": 220, "loop": 1 }
+			}
+		},
+
+		/* ============================================================
+		 * Softirq generators: same as calibrated config.
+		 * 4 SCHED_FIFO threads on CPUs 12-15.
+		 * RPS steers NET_RX to CPUs 0,2,4,6.
+		 * 5ms softirq every 10ms = 50% duty cycle.
+		 * ============================================================ */
+		"irq_gen_0": { "cpus": [12], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig0", "period": 10000 } },
+		"irq_gen_1": { "cpus": [13], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig1", "period": 10000 } },
+		"irq_gen_2": { "cpus": [14], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig2", "period": 10000 } },
+		"irq_gen_3": { "cpus": [15], "policy": "SCHED_FIFO", "priority": 1, "loop": -1, "softirq": 5000, "timer": { "ref": "ig3", "period": 10000 } }
+	}
+}

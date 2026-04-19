@@ -2,8 +2,8 @@
 	/*
 	 * Wide wakes cartoon: high-frequency wake pattern on 32 CPUs.
 	 *
-	 * Combines the high wake rate of ucache_cartoon_wakes.json (1KHz per worker)
-	 * with the wide topology of ucache_cartoon_wide.json (32 CPUs, 33% occupancy).
+	 * Combines the high wake rate of cache_cartoon_wakes.json (1KHz per worker)
+	 * with the wide topology of cache_cartoon_wide.json (32 CPUs, 33% occupancy).
 	 *
 	 * On 16 CPUs (67% occupancy), LAVD+IRQ creates a bimodal pattern:
 	 *   60% fast workers (P99=700µs) + 40% slow workers (P99=4200µs)
@@ -25,7 +25,7 @@
 		"duration": 30,
 		"calibration": "CPU0",
 		"default_policy": "SCHED_OTHER",
-		"log_basename": "ucache_wakes_wide",
+		"log_basename": "cache_wakes_wide",
 		"logdir": "./",
 		"log_size": 100,
 		"softirq_packet_size": 64,

@@ -48,6 +48,7 @@ fn sample_timing_point() -> TimingPoint {
         cumulative_duration_usec: 420000,
         cumulative_period_usec: 4200000,
         wakeup_latency_usec: 15,
+        cpu_id: 0,
     }
 }
 
@@ -147,11 +148,12 @@ mod log_format {
 
     /// The C format string is:
     /// `"%4d %8lu %8lu %8lu %15llu %15llu %15llu %10ld %10lu %10lu %10lu\n"`
-    const EXPECTED_COLUMN_COUNT: usize = 11;
-    const EXPECTED_FIELD_WIDTHS: [usize; 11] = [4, 8, 8, 8, 15, 15, 15, 10, 10, 10, 10];
+    /// We append a 12th column: `%4d` for CPU ID.
+    const EXPECTED_COLUMN_COUNT: usize = 12;
+    const EXPECTED_FIELD_WIDTHS: [usize; 12] = [4, 8, 8, 8, 15, 15, 15, 10, 10, 10, 10, 4];
 
     #[test]
-    fn produces_exactly_11_columns() {
+    fn produces_exactly_12_columns() {
         let line = render_timing(&sample_timing_point());
         let cols = parse_log_columns(line.trim());
         assert_eq!(cols.len(), EXPECTED_COLUMN_COUNT);
@@ -175,6 +177,7 @@ mod log_format {
             tp.cumulative_duration_usec.to_string(),
             tp.cumulative_period_usec.to_string(),
             tp.wakeup_latency_usec.to_string(),
+            tp.cpu_id.to_string(),
         ];
         assert_eq!(cols, expected);
     }
@@ -193,6 +196,7 @@ mod log_format {
             cumulative_duration_usec: 80,
             cumulative_period_usec: 90,
             wakeup_latency_usec: 11,
+            cpu_id: 3,
         };
         let line = render_timing(&tp);
         let line = line.trim_end_matches('\n');
@@ -243,6 +247,7 @@ mod log_format {
             cumulative_duration_usec: u64::MAX,
             cumulative_period_usec: u64::MAX,
             wakeup_latency_usec: u64::MAX,
+            cpu_id: 255,
         };
         let line = render_timing(&tp);
         let cols = parse_log_columns(line.trim());
@@ -291,18 +296,19 @@ mod log_header {
             "c_duration",
             "c_period",
             "wu_lat",
+            "cpu",
         ] {
             assert!(header.contains(name), "header missing: {name}");
         }
     }
 
     #[test]
-    fn has_11_columns() {
+    fn has_12_columns() {
         let mut buf = Vec::new();
         write_log_header(&mut buf).unwrap();
         let header = String::from_utf8(buf).unwrap();
         let cols: Vec<&str> = header.trim().split_whitespace().collect();
-        assert_eq!(cols.len(), 11);
+        assert_eq!(cols.len(), 12);
     }
 
     #[test]

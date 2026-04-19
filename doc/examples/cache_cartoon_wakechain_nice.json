@@ -1,0 +1,367 @@
+{
+  "global": {
+    "duration": 30,
+    "calibration": "CPU0",
+    "default_policy": "SCHED_OTHER",
+    "log_basename": "cache_wakechain_nice",
+    "logdir": "./",
+    "log_size": "file",
+    "softirq_packet_size": 64,
+    "softirq_target_cpus": [
+      0,
+      2,
+      4,
+      6
+    ]
+  },
+  "tasks": {
+    "cache_worker_0": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "dram_lookup": {
+          "run": 2500,
+          "loop": 1
+        },
+        "dispatch_read": {
+          "resume": "ssd_reader_0",
+          "loop": 1
+        },
+        "wait_read_done": {
+          "suspend": "cache_worker_0",
+          "loop": 1
+        },
+        "dispatch_write": {
+          "resume": "ssd_writer_0",
+          "loop": 1
+        },
+        "next_request": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "cache_worker_1": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 2500,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "cache_worker_2": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 2500,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "cache_worker_3": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 2500,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "cache_worker_4": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 2500,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "cache_worker_5": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 2500,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "cache_worker_6": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 2500,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "cache_worker_7": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "compute": {
+          "run": 2500,
+          "loop": 1
+        },
+        "idle": {
+          "sleep": 1100,
+          "loop": 1
+        }
+      },
+      "priority": -5
+    },
+    "ssd_reader_0": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "wait_job": {
+          "suspend": "ssd_reader_0",
+          "loop": 1
+        },
+        "ssd_read": {
+          "run": 350,
+          "loop": 1
+        },
+        "signal_done": {
+          "resume": "cache_worker_0",
+          "loop": 1
+        }
+      },
+      "priority": -10
+    },
+    "ssd_writer_0": {
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "loop": -1,
+      "phases": {
+        "wait_job": {
+          "suspend": "ssd_writer_0",
+          "loop": 1
+        },
+        "ssd_write": {
+          "run": 220,
+          "loop": 1
+        }
+      },
+      "priority": 5
+    },
+    "irq_gen_0": {
+      "cpus": [
+        12
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig0",
+        "period": 10000
+      }
+    },
+    "irq_gen_1": {
+      "cpus": [
+        13
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig1",
+        "period": 10000
+      }
+    },
+    "irq_gen_2": {
+      "cpus": [
+        14
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig2",
+        "period": 10000
+      }
+    },
+    "irq_gen_3": {
+      "cpus": [
+        15
+      ],
+      "policy": "SCHED_FIFO",
+      "priority": 1,
+      "loop": -1,
+      "softirq": 5000,
+      "timer": {
+        "ref": "ig3",
+        "period": 10000
+      }
+    }
+  }
+}
