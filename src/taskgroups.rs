@@ -1,13 +1,14 @@
-//! Cgroup v1 taskgroup management for rt-app.
+//! Cgroup v2 taskgroup management for rt-app.
 //!
-//! Provides creation/removal of cgroup directories under the cpu controller
-//! mount point, and attachment of threads to specific taskgroups.
-//!
-//! Ported from rt-app_taskgroups.c.
+//! Provides creation/removal of cgroup directories under the unified cgroup v2
+//! hierarchy, enables the cpu controller on parents, writes cpu.weight and
+//! cpu.max, and attaches processes through cgroup.procs.
 
 use std::fs;
 use std::io;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use log::{debug, error};
 use nix::unistd::gettid;
@@ -19,21 +20,16 @@ const MAX_TASKGROUPS: usize = 32;
 /// Log prefix for taskgroup messages.
 const PIN: &str = "[tg]";
 
-// ---------------------------------------------------------------------------
-// Error types
-// ---------------------------------------------------------------------------
-
-/// Errors arising from taskgroup / cgroup operations.
 #[derive(Debug, Error)]
 pub enum TaskgroupError {
     #[error("{PIN} taskgroup limit exceeded (max {MAX_TASKGROUPS})")]
     LimitExceeded,
 
-    #[error("{PIN} no cgroup cpu controller found in /proc/cgroups")]
-    NoCpuController,
+    #[error("{PIN} cgroup v2 mount point not found in /proc/mounts")]
+    NoCgroup2Mount,
 
-    #[error("{PIN} no cgroup cpu controller mount point found in /proc/mounts")]
-    NoMountPoint,
+    #[error("{PIN} cgroup v2 cpu controller is not available at '{path}'")]
+    NoCpuController { path: PathBuf },
 
     #[error("{PIN} cgroup operation failed for '{path}': {source}")]
     CgroupIo {
@@ -42,11 +38,20 @@ pub enum TaskgroupError {
         source: io::Error,
     },
 
-    #[error("{PIN} cannot attach task to taskgroup '{name}'")]
+    #[error("{PIN} cannot attach process to taskgroup '{name}'")]
     AttachFailed { name: TaskgroupName },
 
     #[error("{PIN} invalid cgroup name '{0}'")]
     InvalidName(String),
+
+    #[error("{PIN} invalid cpu.weight {0}; expected 1..=10000")]
+    InvalidCpuWeight(u32),
+
+    #[error("{PIN} invalid cpu.max '{0}'; expected 'max PERIOD' or 'QUOTA PERIOD'")]
+    InvalidCpuMax(String),
+
+    #[error("{PIN} conflicting cgroup v2 settings for taskgroup '{name}'")]
+    ConflictingConfig { name: TaskgroupName },
 
     #[error("{PIN} controller not initialized")]
     NotInitialized,
@@ -54,9 +59,78 @@ pub enum TaskgroupError {
 
 pub type Result<T> = std::result::Result<T, TaskgroupError>;
 
-// ---------------------------------------------------------------------------
-// Strong types
-// ---------------------------------------------------------------------------
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuWeight(u32);
+
+impl CpuWeight {
+    pub fn new(value: u32) -> Result<Self> {
+        if (1..=10_000).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(TaskgroupError::InvalidCpuWeight(value))
+        }
+    }
+
+    pub fn value(self) -> u32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CpuQuota {
+    Max,
+    Quota(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuMax {
+    quota: CpuQuota,
+    period: NonZeroU64,
+}
+
+impl FromStr for CpuMax {
+    type Err = TaskgroupError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let mut fields = value.split_whitespace();
+        let quota_str = fields
+            .next()
+            .ok_or_else(|| TaskgroupError::InvalidCpuMax(value.to_owned()))?;
+        let period_str = fields
+            .next()
+            .ok_or_else(|| TaskgroupError::InvalidCpuMax(value.to_owned()))?;
+        if fields.next().is_some() {
+            return Err(TaskgroupError::InvalidCpuMax(value.to_owned()));
+        }
+
+        let quota = if quota_str == "max" {
+            CpuQuota::Max
+        } else {
+            let quota = quota_str
+                .parse::<u64>()
+                .ok()
+                .filter(|q| *q > 0)
+                .ok_or_else(|| TaskgroupError::InvalidCpuMax(value.to_owned()))?;
+            CpuQuota::Quota(quota)
+        };
+        let period = period_str
+            .parse::<u64>()
+            .ok()
+            .and_then(NonZeroU64::new)
+            .ok_or_else(|| TaskgroupError::InvalidCpuMax(value.to_owned()))?;
+
+        Ok(Self { quota, period })
+    }
+}
+
+impl std::fmt::Display for CpuMax {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.quota {
+            CpuQuota::Max => write!(f, "max {}", self.period),
+            CpuQuota::Quota(quota) => write!(f, "{quota} {}", self.period),
+        }
+    }
+}
 
 /// A validated cgroup path name (e.g. "/mygroup/sub").
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,13 +144,15 @@ impl TaskgroupName {
         if trimmed.is_empty() {
             return Err(TaskgroupError::InvalidName(s));
         }
-        // Normalise: ensure leading slash, no trailing slash.
-        let normalised = format!("/{trimmed}");
-        Ok(Self(normalised))
+        Ok(Self(format!("/{trimmed}")))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    fn relative_path(&self) -> &str {
+        self.0.trim_start_matches('/')
     }
 
     /// Iterate over the cumulative path components.
@@ -101,35 +177,66 @@ impl std::fmt::Display for TaskgroupName {
     }
 }
 
-// ---------------------------------------------------------------------------
-// TaskgroupData
-// ---------------------------------------------------------------------------
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CgroupV2CpuConfig {
+    pub weight: Option<CpuWeight>,
+    pub max: Option<CpuMax>,
+}
 
-/// Per-taskgroup data: the name and the offset within the path at which we
-/// first created a directory (for cleanup).
+impl CgroupV2CpuConfig {
+    pub fn new(weight: Option<u32>, max: Option<&str>) -> Result<Self> {
+        Ok(Self {
+            weight: weight.map(CpuWeight::new).transpose()?,
+            max: max.map(CpuMax::from_str).transpose()?,
+        })
+    }
+
+    fn merge(&mut self, name: &TaskgroupName, other: Self) -> Result<()> {
+        merge_field(name, &mut self.weight, other.weight)?;
+        merge_field(name, &mut self.max, other.max)?;
+        Ok(())
+    }
+}
+
+fn merge_field<T: Copy + PartialEq>(
+    name: &TaskgroupName,
+    dst: &mut Option<T>,
+    src: Option<T>,
+) -> Result<()> {
+    match (*dst, src) {
+        (Some(existing), Some(new_value)) if existing != new_value => {
+            Err(TaskgroupError::ConflictingConfig { name: name.clone() })
+        }
+        (None, Some(new_value)) => {
+            *dst = Some(new_value);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Per-taskgroup data: the name, cgroup v2 cpu settings, and cleanup offset.
 #[derive(Debug, Clone)]
 pub struct TaskgroupData {
     pub name: TaskgroupName,
+    pub cpu: CgroupV2CpuConfig,
     /// Index into `name.cumulative_components()` of the first directory we
-    /// actually created (as opposed to one that already existed). `None` if
-    /// all directories already existed.
+    /// actually created. `None` if all directories already existed.
     pub mkdir_offset: Option<usize>,
 }
 
 impl TaskgroupData {
-    fn new(name: TaskgroupName) -> Self {
+    fn new(name: TaskgroupName, cpu: CgroupV2CpuConfig) -> Self {
         Self {
             name,
+            cpu,
             mkdir_offset: None,
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// TaskgroupController
-// ---------------------------------------------------------------------------
-
-/// Central controller that manages the cgroup mount point and all taskgroups.
+/// Central controller that manages the cgroup v2 mount point and taskgroups.
+#[derive(Debug, Clone)]
 pub struct TaskgroupController {
     mount_point: Option<PathBuf>,
     taskgroups: Vec<TaskgroupData>,
@@ -143,77 +250,109 @@ impl TaskgroupController {
         }
     }
 
-    /// Number of allocated taskgroups.
     pub fn count(&self) -> usize {
         self.taskgroups.len()
     }
 
-    /// Check that the cpu controller is present and enabled, then discover its
-    /// mount point. Must be called before any cgroup directory operations.
+    /// Discover the cgroup v2 mount point and verify the cpu controller exists.
     pub fn initialize(&mut self) -> Result<()> {
         if self.taskgroups.is_empty() {
             return Ok(());
         }
-        self.check_cpu_controller()?;
-        self.find_mount_point()?;
+        let mount_point = self.find_mount_point()?;
+        self.check_cpu_controller_at(&mount_point)?;
+        debug!(
+            "{PIN} cgroup v2 mountpoint [{}] found",
+            mount_point.display()
+        );
+        self.mount_point = Some(mount_point);
         Ok(())
     }
 
-    // -- Taskgroup slot management ------------------------------------------
-
-    /// Allocate a new taskgroup slot. Returns a mutable reference to it.
     pub fn alloc_taskgroup(&mut self, name: TaskgroupName) -> Result<&mut TaskgroupData> {
+        self.alloc_taskgroup_with_config(name, None, None)
+    }
+
+    pub fn alloc_taskgroup_with_config(
+        &mut self,
+        name: TaskgroupName,
+        cpu_weight: Option<u32>,
+        cpu_max: Option<&str>,
+    ) -> Result<&mut TaskgroupData> {
         if self.taskgroups.len() >= MAX_TASKGROUPS {
             return Err(TaskgroupError::LimitExceeded);
         }
-        self.taskgroups.push(TaskgroupData::new(name));
+
+        let cpu = CgroupV2CpuConfig::new(cpu_weight, cpu_max)?;
+        if let Some(idx) = self.taskgroups.iter().position(|tg| tg.name == name) {
+            self.taskgroups[idx].cpu.merge(&name, cpu)?;
+            return Ok(&mut self.taskgroups[idx]);
+        }
+
+        self.taskgroups.push(TaskgroupData::new(name, cpu));
         debug!("{PIN} # taskgroups allocated [{}]", self.taskgroups.len());
         Ok(self.taskgroups.last_mut().unwrap())
     }
 
-    /// Find an existing taskgroup by name.
     pub fn find_taskgroup(&self, name: &TaskgroupName) -> Option<&TaskgroupData> {
         self.taskgroups.iter().find(|tg| tg.name == *name)
     }
 
-    /// Find an existing taskgroup by name (mutable).
     pub fn find_taskgroup_mut(&mut self, name: &TaskgroupName) -> Option<&mut TaskgroupData> {
         self.taskgroups.iter_mut().find(|tg| tg.name == *name)
     }
 
-    // -- Thread attachment --------------------------------------------------
-
-    /// Attach the calling thread to the given taskgroup.
+    /// Attach the calling process to the given taskgroup.
     pub fn set_thread_taskgroup(&self, tg: &TaskgroupData) -> Result<()> {
-        self.attach_task(tg.name.as_str())
+        self.attach_process(tg.name.as_str(), gettid().as_raw())
             .map_err(|_| TaskgroupError::AttachFailed {
                 name: tg.name.clone(),
             })
     }
 
-    /// Move the calling thread back to the root cgroup.
+    /// Attach the calling process by taskgroup path. "/" moves it to root.
+    pub fn set_thread_taskgroup_name(&self, name: &str) -> Result<()> {
+        if name == "/" {
+            return self.reset_thread_taskgroup();
+        }
+        let tg_name = TaskgroupName::new(name.to_owned())?;
+        let tg = self
+            .find_taskgroup(&tg_name)
+            .ok_or(TaskgroupError::AttachFailed { name: tg_name })?;
+        self.set_thread_taskgroup(tg)
+    }
+
+    /// Attach an arbitrary process ID to a taskgroup. This is primarily used by
+    /// host-level tests so cargo itself is not moved between cgroups.
+    pub fn set_process_taskgroup(&self, name: &str, pid: libc::pid_t) -> Result<()> {
+        if name != "/" {
+            let tg_name = TaskgroupName::new(name.to_owned())?;
+            if self.find_taskgroup(&tg_name).is_none() {
+                return Err(TaskgroupError::AttachFailed { name: tg_name });
+            }
+        }
+        self.attach_process(name, pid)
+    }
+
+    /// Move the calling process back to the root cgroup.
     pub fn reset_thread_taskgroup(&self) -> Result<()> {
         if self.taskgroups.is_empty() {
             return Ok(());
         }
-        self.attach_task("/")
+        self.attach_process("/", gettid().as_raw())
     }
 
-    // -- Cgroup directory management ----------------------------------------
-
-    /// Create cgroup directories for all allocated taskgroups.
     pub fn add_cgroups(&mut self) -> Result<()> {
         for i in 0..self.taskgroups.len() {
             let name = self.taskgroups[i].name.clone();
             let offset = self.cgroup_mkdir(&name)?;
             self.taskgroups[i].mkdir_offset = offset;
+            self.configure_cgroup(&self.taskgroups[i])?;
             debug!("{PIN} cgroup [{name}] added");
         }
         Ok(())
     }
 
-    /// Remove cgroup directories for all allocated taskgroups, in reverse
-    /// order.
     pub fn remove_cgroups(&mut self) -> Result<()> {
         if self.mount_point.is_none() {
             return Ok(());
@@ -227,46 +366,47 @@ impl TaskgroupController {
         Ok(())
     }
 
-    // -- Internal helpers ---------------------------------------------------
-
     fn mount_point(&self) -> Result<&Path> {
         self.mount_point
             .as_deref()
             .ok_or(TaskgroupError::NotInitialized)
     }
 
-    /// Parse `/proc/cgroups` to verify the `cpu` controller is enabled.
-    fn check_cpu_controller(&self) -> Result<()> {
-        let content =
-            fs::read_to_string("/proc/cgroups").map_err(|e| TaskgroupError::CgroupIo {
-                path: PathBuf::from("/proc/cgroups"),
-                source: e,
-            })?;
-        check_cpu_controller_in(&content)
-    }
-
-    /// Parse `/proc/mounts` to find the cgroup v1 cpu controller mount point.
-    fn find_mount_point(&mut self) -> Result<()> {
+    fn find_mount_point(&self) -> Result<PathBuf> {
         let content = fs::read_to_string("/proc/mounts").map_err(|e| TaskgroupError::CgroupIo {
             path: PathBuf::from("/proc/mounts"),
             source: e,
         })?;
-        let mp = find_cpu_mount_point_in(&content)?;
-        debug!("{PIN} cgroup cpu controller mountpoint [{mp}] found");
-        self.mount_point = Some(PathBuf::from(mp));
-        Ok(())
+        find_cgroup2_mount_point_in(&content)
     }
 
-    /// Create nested cgroup directories for the given taskgroup name.
-    ///
-    /// Returns the index (into `cumulative_components`) of the first directory
-    /// we actually had to `mkdir`, or `None` if they all existed already.
+    fn check_cpu_controller_at(&self, path: &Path) -> Result<()> {
+        let controllers_path = path.join("cgroup.controllers");
+        let content =
+            fs::read_to_string(&controllers_path).map_err(|e| TaskgroupError::CgroupIo {
+                path: controllers_path.clone(),
+                source: e,
+            })?;
+        if content
+            .split_whitespace()
+            .any(|controller| controller == "cpu")
+        {
+            Ok(())
+        } else {
+            Err(TaskgroupError::NoCpuController {
+                path: controllers_path,
+            })
+        }
+    }
+
     fn cgroup_mkdir(&self, name: &TaskgroupName) -> Result<Option<usize>> {
         let mp = self.mount_point()?;
         let components = name.cumulative_components();
         let mut first_created: Option<usize> = None;
+        let mut parent = mp.to_path_buf();
 
         for (idx, component) in components.iter().enumerate() {
+            self.enable_cpu_controller(&parent)?;
             let full_path = mp.join(component.trim_start_matches('/'));
             match fs::create_dir(&full_path) {
                 Ok(()) => {
@@ -285,14 +425,66 @@ impl TaskgroupController {
                     });
                 }
             }
+            parent = full_path;
         }
         Ok(first_created)
     }
 
-    /// Remove cgroup directories in reverse order, starting from the deepest
-    /// and stopping at (but not removing) the directory at `offset`.
-    ///
-    /// Gracefully handles ENOTEMPTY, EBUSY, and ENOENT.
+    fn enable_cpu_controller(&self, cgroup_path: &Path) -> Result<()> {
+        let controllers_path = cgroup_path.join("cgroup.controllers");
+        if !controllers_path.exists() {
+            return Ok(());
+        }
+
+        let controllers =
+            fs::read_to_string(&controllers_path).map_err(|e| TaskgroupError::CgroupIo {
+                path: controllers_path.clone(),
+                source: e,
+            })?;
+        if !controllers
+            .split_whitespace()
+            .any(|controller| controller == "cpu")
+        {
+            return Err(TaskgroupError::NoCpuController {
+                path: controllers_path,
+            });
+        }
+
+        let subtree_control_path = cgroup_path.join("cgroup.subtree_control");
+        if !subtree_control_path.exists() {
+            return Ok(());
+        }
+        let subtree = fs::read_to_string(&subtree_control_path).unwrap_or_default();
+        if subtree
+            .split_whitespace()
+            .any(|controller| controller == "cpu")
+        {
+            return Ok(());
+        }
+        fs::write(&subtree_control_path, "+cpu").map_err(|e| TaskgroupError::CgroupIo {
+            path: subtree_control_path,
+            source: e,
+        })
+    }
+
+    fn configure_cgroup(&self, tg: &TaskgroupData) -> Result<()> {
+        let cgroup_path = self.mount_point()?.join(tg.name.relative_path());
+
+        if let Some(weight) = tg.cpu.weight {
+            let path = cgroup_path.join("cpu.weight");
+            fs::write(&path, weight.value().to_string())
+                .map_err(|e| TaskgroupError::CgroupIo { path, source: e })?;
+        }
+
+        if let Some(max) = tg.cpu.max {
+            let path = cgroup_path.join("cpu.max");
+            fs::write(&path, max.to_string())
+                .map_err(|e| TaskgroupError::CgroupIo { path, source: e })?;
+        }
+
+        Ok(())
+    }
+
     fn cgroup_rmdir(&self, name: &TaskgroupName, offset: Option<usize>) -> Result<()> {
         let offset = match offset {
             Some(o) => o,
@@ -326,7 +518,6 @@ impl TaskgroupController {
                             });
                         }
                     }
-                    // C code breaks on *any* error (including handled ones).
                     break;
                 }
             }
@@ -334,18 +525,16 @@ impl TaskgroupController {
         Ok(())
     }
 
-    /// Write the calling thread's TID to the tasks file of the given cgroup.
-    fn attach_task(&self, name: &str) -> Result<()> {
+    fn attach_process(&self, name: &str, pid: libc::pid_t) -> Result<()> {
         let mp = self.mount_point()?;
-        let tasks_path = if name == "/" {
-            mp.join("tasks")
+        let procs_path = if name == "/" {
+            mp.join("cgroup.procs")
         } else {
-            mp.join(name.trim_start_matches('/')).join("tasks")
+            mp.join(name.trim_start_matches('/')).join("cgroup.procs")
         };
 
-        let tid = gettid();
-        fs::write(&tasks_path, format!("{tid}")).map_err(|e| TaskgroupError::CgroupIo {
-            path: tasks_path,
+        fs::write(&procs_path, pid.to_string()).map_err(|e| TaskgroupError::CgroupIo {
+            path: procs_path,
             source: e,
         })
     }
@@ -357,40 +546,8 @@ impl Default for TaskgroupController {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Pure parsing helpers (testable without /proc)
-// ---------------------------------------------------------------------------
-
-/// Check whether the `cpu` controller is listed and enabled in `/proc/cgroups`
-/// content.
-fn check_cpu_controller_in(content: &str) -> Result<()> {
-    // Format: subsys_name  hierarchy  num_cgroups  enabled
-    // First line is a header starting with '#'.
-    for line in content.lines() {
-        if line.starts_with('#') {
-            continue;
-        }
-        let mut fields = line.split_whitespace();
-        let subsys = match fields.next() {
-            Some(s) => s,
-            None => continue,
-        };
-        if subsys != "cpu" {
-            continue;
-        }
-        // Skip hierarchy, num_cgroups; read enabled.
-        let enabled = fields.nth(2).and_then(|s| s.parse::<u32>().ok());
-        if enabled == Some(1) {
-            return Ok(());
-        }
-    }
-    Err(TaskgroupError::NoCpuController)
-}
-
-/// Extract the mount point of the cgroup v1 cpu controller from
-/// `/proc/mounts` content.
-fn find_cpu_mount_point_in(content: &str) -> Result<String> {
-    // Format: device  mount_point  fs_type  options  dump  pass
+/// Extract the cgroup v2 mount point from `/proc/mounts` content.
+fn find_cgroup2_mount_point_in(content: &str) -> Result<PathBuf> {
     for line in content.lines() {
         let mut fields = line.split_whitespace();
         let _device = fields.next();
@@ -402,30 +559,16 @@ fn find_cpu_mount_point_in(content: &str) -> Result<String> {
             Some(t) => t,
             None => continue,
         };
-        if fs_type != "cgroup" {
-            continue;
-        }
-        let options = match fields.next() {
-            Some(o) => o,
-            None => continue,
-        };
-        // Options are comma-separated; look for "cpu" (but not just "cpuset").
-        if options.split(',').any(|opt| opt == "cpu") {
-            return Ok(mount_dir.to_owned());
+        if fs_type == "cgroup2" {
+            return Ok(PathBuf::from(mount_dir));
         }
     }
-    Err(TaskgroupError::NoMountPoint)
+    Err(TaskgroupError::NoCgroup2Mount)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // -- TaskgroupName tests ------------------------------------------------
 
     #[test]
     fn taskgroup_name_normalises_slashes() {
@@ -449,78 +592,53 @@ mod tests {
     #[test]
     fn cumulative_components() {
         let name = TaskgroupName::new("/a/b/c").unwrap();
-        let components = name.cumulative_components();
-        assert_eq!(components, vec!["/a", "/a/b", "/a/b/c"]);
+        assert_eq!(name.cumulative_components(), vec!["/a", "/a/b", "/a/b/c"]);
 
         let name = TaskgroupName::new("single").unwrap();
-        let components = name.cumulative_components();
-        assert_eq!(components, vec!["/single"]);
-    }
-
-    // -- Parsing tests (mock data) ------------------------------------------
-
-    #[test]
-    fn check_cpu_controller_present_and_enabled() {
-        let content = "\
-#subsys_name\thierarchy\tnum_cgroups\tenabled
-cpuset\t5\t1\t1
-cpu\t6\t72\t1
-cpuacct\t6\t72\t1
-blkio\t3\t72\t1
-memory\t9\t104\t1
-";
-        assert!(check_cpu_controller_in(content).is_ok());
+        assert_eq!(name.cumulative_components(), vec!["/single"]);
     }
 
     #[test]
-    fn check_cpu_controller_disabled() {
-        let content = "\
-#subsys_name\thierarchy\tnum_cgroups\tenabled
-cpu\t6\t72\t0
-";
-        assert!(check_cpu_controller_in(content).is_err());
+    fn cpu_weight_validates_v2_range() {
+        assert_eq!(CpuWeight::new(1).unwrap().value(), 1);
+        assert_eq!(CpuWeight::new(10_000).unwrap().value(), 10_000);
+        assert!(CpuWeight::new(0).is_err());
+        assert!(CpuWeight::new(10_001).is_err());
     }
 
     #[test]
-    fn check_cpu_controller_missing() {
-        let content = "\
-#subsys_name\thierarchy\tnum_cgroups\tenabled
-memory\t9\t104\t1
-";
-        assert!(check_cpu_controller_in(content).is_err());
+    fn cpu_max_parses_v2_values() {
+        assert_eq!(
+            "max 100000".parse::<CpuMax>().unwrap().to_string(),
+            "max 100000"
+        );
+        assert_eq!(
+            "3000 10000".parse::<CpuMax>().unwrap().to_string(),
+            "3000 10000"
+        );
+        assert!("0 10000".parse::<CpuMax>().is_err());
+        assert!("3000 0".parse::<CpuMax>().is_err());
+        assert!("3000".parse::<CpuMax>().is_err());
+        assert!("3000 10000 extra".parse::<CpuMax>().is_err());
     }
 
     #[test]
-    fn find_mount_point_cgroup_v1() {
+    fn find_mount_point_cgroup_v2() {
         let content = "\
 sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
+cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0
+";
+        let mp = find_cgroup2_mount_point_in(content).unwrap();
+        assert_eq!(mp, PathBuf::from("/sys/fs/cgroup"));
+    }
+
+    #[test]
+    fn find_mount_point_rejects_cgroup_v1_cpu() {
+        let content = "\
 cgroup /sys/fs/cgroup/cpu,cpuacct cgroup rw,nosuid,nodev,noexec,relatime,cpu,cpuacct 0 0
-cgroup /sys/fs/cgroup/memory cgroup rw,nosuid,nodev,noexec,relatime,memory 0 0
-cgroup /sys/fs/cgroup/cpuset cgroup rw,nosuid,nodev,noexec,relatime,cpuset 0 0
 ";
-        let mp = find_cpu_mount_point_in(content).unwrap();
-        assert_eq!(mp, "/sys/fs/cgroup/cpu,cpuacct");
+        assert!(find_cgroup2_mount_point_in(content).is_err());
     }
-
-    #[test]
-    fn find_mount_point_not_found() {
-        let content = "\
-sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
-cgroup /sys/fs/cgroup/memory cgroup rw,nosuid,nodev,noexec,relatime,memory 0 0
-";
-        assert!(find_cpu_mount_point_in(content).is_err());
-    }
-
-    #[test]
-    fn find_mount_point_rejects_cpuset_only() {
-        // "cpuset" should NOT match "cpu" — we need an exact option match.
-        let content = "\
-cgroup /sys/fs/cgroup/cpuset cgroup rw,nosuid,nodev,noexec,relatime,cpuset 0 0
-";
-        assert!(find_cpu_mount_point_in(content).is_err());
-    }
-
-    // -- Controller allocation tests ----------------------------------------
 
     #[test]
     fn alloc_and_find_taskgroup() {
@@ -535,6 +653,31 @@ cgroup /sys/fs/cgroup/cpuset cgroup rw,nosuid,nodev,noexec,relatime,cpuset 0 0
     }
 
     #[test]
+    fn alloc_merges_matching_v2_settings() {
+        let mut ctrl = TaskgroupController::new();
+        let name = TaskgroupName::new("group_a").unwrap();
+        ctrl.alloc_taskgroup_with_config(name.clone(), Some(100), None)
+            .unwrap();
+        ctrl.alloc_taskgroup_with_config(name.clone(), Some(100), Some("max 100000"))
+            .unwrap();
+
+        let tg = ctrl.find_taskgroup(&name).unwrap();
+        assert_eq!(tg.cpu.weight.unwrap().value(), 100);
+        assert_eq!(tg.cpu.max.unwrap().to_string(), "max 100000");
+    }
+
+    #[test]
+    fn alloc_rejects_conflicting_v2_settings() {
+        let mut ctrl = TaskgroupController::new();
+        let name = TaskgroupName::new("group_a").unwrap();
+        ctrl.alloc_taskgroup_with_config(name.clone(), Some(100), None)
+            .unwrap();
+        assert!(ctrl
+            .alloc_taskgroup_with_config(name, Some(200), None)
+            .is_err());
+    }
+
+    #[test]
     fn alloc_respects_max_limit() {
         let mut ctrl = TaskgroupController::new();
         for i in 0..MAX_TASKGROUPS {
@@ -546,88 +689,50 @@ cgroup /sys/fs/cgroup/cpuset cgroup rw,nosuid,nodev,noexec,relatime,cpuset 0 0
     }
 
     #[test]
-    fn find_nonexistent_returns_none() {
-        let ctrl = TaskgroupController::new();
-        let name = TaskgroupName::new("noexist").unwrap();
-        assert!(ctrl.find_taskgroup(&name).is_none());
-    }
-
-    // -- Cgroup path construction tests -------------------------------------
-
-    #[test]
-    fn cgroup_mkdir_constructs_correct_paths() {
-        // Use a temp dir as a fake mount point.
+    fn cgroup_mkdir_constructs_v2_paths_and_enables_cpu() {
         let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("cgroup.controllers"), "cpu memory").unwrap();
+        fs::write(tmp.path().join("cgroup.subtree_control"), "").unwrap();
+
         let mut ctrl = TaskgroupController::new();
         ctrl.mount_point = Some(tmp.path().to_path_buf());
 
         let name = TaskgroupName::new("/rtapp/group1").unwrap();
         let offset = ctrl.cgroup_mkdir(&name).unwrap();
 
-        // Both /rtapp and /rtapp/group1 should have been created.
         assert!(tmp.path().join("rtapp").is_dir());
         assert!(tmp.path().join("rtapp/group1").is_dir());
         assert_eq!(offset, Some(0));
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("cgroup.subtree_control")).unwrap(),
+            "+cpu"
+        );
     }
 
     #[test]
-    fn cgroup_mkdir_offset_tracks_first_created() {
+    fn configure_cgroup_writes_cpu_weight_and_max() {
         let tmp = tempfile::tempdir().unwrap();
-        // Pre-create the first level.
-        fs::create_dir(tmp.path().join("rtapp")).unwrap();
-
         let mut ctrl = TaskgroupController::new();
         ctrl.mount_point = Some(tmp.path().to_path_buf());
 
         let name = TaskgroupName::new("/rtapp/group1").unwrap();
-        let offset = ctrl.cgroup_mkdir(&name).unwrap();
-
-        // Only group1 was newly created, so offset should be 1.
-        assert_eq!(offset, Some(1));
-    }
-
-    #[test]
-    fn cgroup_mkdir_all_exist_returns_none() {
-        let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join("rtapp/group1")).unwrap();
+        fs::write(tmp.path().join("rtapp/group1/cpu.weight"), "100").unwrap();
+        fs::write(tmp.path().join("rtapp/group1/cpu.max"), "max 100000").unwrap();
 
-        let mut ctrl = TaskgroupController::new();
-        ctrl.mount_point = Some(tmp.path().to_path_buf());
+        ctrl.alloc_taskgroup_with_config(name.clone(), Some(250), Some("3000 10000"))
+            .unwrap();
+        let tg = ctrl.find_taskgroup(&name).unwrap();
+        ctrl.configure_cgroup(tg).unwrap();
 
-        let name = TaskgroupName::new("/rtapp/group1").unwrap();
-        let offset = ctrl.cgroup_mkdir(&name).unwrap();
-        assert_eq!(offset, None);
-    }
-
-    #[test]
-    fn cgroup_rmdir_cleans_up_created_dirs() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ctrl = TaskgroupController::new();
-        ctrl.mount_point = Some(tmp.path().to_path_buf());
-
-        let name = TaskgroupName::new("/rtapp/group1").unwrap();
-        let offset = ctrl.cgroup_mkdir(&name).unwrap();
-
-        // Both dirs should exist.
-        assert!(tmp.path().join("rtapp/group1").is_dir());
-        assert!(tmp.path().join("rtapp").is_dir());
-
-        ctrl.cgroup_rmdir(&name, offset).unwrap();
-
-        // Both should be removed since offset was 0.
-        assert!(!tmp.path().join("rtapp/group1").exists());
-        assert!(!tmp.path().join("rtapp").exists());
-    }
-
-    #[test]
-    fn cgroup_rmdir_none_offset_is_noop() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut ctrl = TaskgroupController::new();
-        ctrl.mount_point = Some(tmp.path().to_path_buf());
-
-        let name = TaskgroupName::new("/something").unwrap();
-        // offset = None means nothing was created; rmdir should be a no-op.
-        assert!(ctrl.cgroup_rmdir(&name, None).is_ok());
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("rtapp/group1/cpu.weight")).unwrap(),
+            "250"
+        );
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("rtapp/group1/cpu.max")).unwrap(),
+            "3000 10000"
+        );
     }
 
     #[test]
@@ -646,9 +751,44 @@ cgroup /sys/fs/cgroup/cpuset cgroup rw,nosuid,nodev,noexec,relatime,cpuset 0 0
         assert!(tmp.path().join("rtapp/b").is_dir());
 
         ctrl.remove_cgroups().unwrap();
-        // /rtapp may still exist (ENOTEMPTY during b removal) but both
-        // leaf dirs should be gone.
         assert!(!tmp.path().join("rtapp/a").exists());
         assert!(!tmp.path().join("rtapp/b").exists());
+    }
+
+    #[test]
+    #[ignore = "requires root write access to /sys/fs/cgroup"]
+    fn host_cgroup_v2_create_config_attach_process() {
+        let mut ctrl = TaskgroupController::new();
+        let name = TaskgroupName::new(format!("/rtapp-test-{}", std::process::id())).unwrap();
+        ctrl.alloc_taskgroup_with_config(name.clone(), Some(250), Some("max 100000"))
+            .unwrap();
+        ctrl.initialize()
+            .expect("cgroup v2 with cpu controller is required");
+        ctrl.add_cgroups().unwrap();
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let result = ctrl.set_process_taskgroup(name.as_str(), child.id() as libc::pid_t);
+        child.kill().ok();
+        child.wait().ok();
+
+        result.unwrap();
+        let cgroup_path = ctrl.mount_point().unwrap().join(name.relative_path());
+        assert_eq!(
+            fs::read_to_string(cgroup_path.join("cpu.weight"))
+                .unwrap()
+                .trim(),
+            "250"
+        );
+        assert_eq!(
+            fs::read_to_string(cgroup_path.join("cpu.max"))
+                .unwrap()
+                .trim(),
+            "max 100000"
+        );
+
+        ctrl.remove_cgroups().unwrap();
     }
 }

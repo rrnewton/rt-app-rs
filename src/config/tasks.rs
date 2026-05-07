@@ -119,6 +119,10 @@ pub struct PhaseConfig {
     pub sched: Option<SchedConfig>,
     /// Task group path for this phase.
     pub taskgroup: Option<String>,
+    /// Optional cgroup v2 cpu.weight for this phase's taskgroup.
+    pub taskgroup_cpu_weight: Option<u32>,
+    /// Optional cgroup v2 cpu.max value for this phase's taskgroup.
+    pub taskgroup_cpu_max: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -161,12 +165,23 @@ pub struct TaskConfig {
     pub sched: Option<SchedConfig>,
     /// Task group at task level.
     pub taskgroup: Option<String>,
+    /// Optional cgroup v2 cpu.weight for the task-level taskgroup.
+    pub taskgroup_cpu_weight: Option<u32>,
+    /// Optional cgroup v2 cpu.max value for the task-level taskgroup.
+    pub taskgroup_cpu_max: Option<String>,
     /// Initial delay in microseconds.
     pub delay_usec: i64,
     /// Number of outer loop iterations (-1 = infinite).
     pub loop_count: i32,
     /// Execution phases.
     pub phases: Vec<PhaseConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskgroupSpec {
+    pub path: String,
+    pub cpu_weight: Option<u32>,
+    pub cpu_max: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -706,11 +721,59 @@ fn parse_nodes_membind(obj: &serde_json::Map<String, Value>) -> Vec<u32> {
         .unwrap_or_default()
 }
 
-fn parse_taskgroup(obj: &serde_json::Map<String, Value>) -> Option<String> {
-    obj.get("taskgroup")
+fn parse_taskgroup(
+    obj: &serde_json::Map<String, Value>,
+) -> Result<Option<TaskgroupSpec>, ConfigError> {
+    let Some(value) = obj.get("taskgroup") else {
+        return Ok(None);
+    };
+
+    if let Some(path) = value.as_str() {
+        return Ok((!path.is_empty()).then(|| TaskgroupSpec {
+            path: path.to_owned(),
+            ..TaskgroupSpec::default()
+        }));
+    }
+
+    let spec = value
+        .as_object()
+        .ok_or_else(|| ConfigError::InvalidTaskgroupValue("taskgroup", value.to_string()))?;
+
+    let path = spec
+        .get("path")
+        .or_else(|| spec.get("name"))
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_owned())
+        .ok_or_else(|| {
+            ConfigError::InvalidTaskgroupValue(
+                "taskgroup.path",
+                "expected non-empty string".to_owned(),
+            )
+        })?;
+
+    let cpu_weight = match spec.get("cpu.weight").or_else(|| spec.get("cpu_weight")) {
+        Some(v) => Some(v.as_u64().ok_or_else(|| {
+            ConfigError::InvalidTaskgroupValue("taskgroup.cpu.weight", v.to_string())
+        })? as u32),
+        None => None,
+    };
+
+    let cpu_max = match spec.get("cpu.max").or_else(|| spec.get("cpu_max")) {
+        Some(v) => Some(
+            v.as_str()
+                .ok_or_else(|| {
+                    ConfigError::InvalidTaskgroupValue("taskgroup.cpu.max", v.to_string())
+                })?
+                .to_owned(),
+        ),
+        None => None,
+    };
+
+    Ok(Some(TaskgroupSpec {
+        path: path.to_owned(),
+        cpu_weight,
+        cpu_max,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -738,7 +801,7 @@ fn parse_phase(
     let cpus = parse_cpus(obj);
     let nodes_membind = parse_nodes_membind(obj);
     let sched = parse_sched(obj, SchedulingPolicy::Same, false)?;
-    let taskgroup = parse_taskgroup(obj);
+    let taskgroup = parse_taskgroup(obj)?;
 
     Ok(PhaseConfig {
         loop_count,
@@ -746,7 +809,9 @@ fn parse_phase(
         cpus,
         nodes_membind,
         sched,
-        taskgroup,
+        taskgroup: taskgroup.as_ref().map(|tg| tg.path.clone()),
+        taskgroup_cpu_weight: taskgroup.as_ref().and_then(|tg| tg.cpu_weight),
+        taskgroup_cpu_max: taskgroup.and_then(|tg| tg.cpu_max),
     })
 }
 
@@ -766,7 +831,7 @@ fn parse_task(
     let cpus = parse_cpus(obj);
     let nodes_membind = parse_nodes_membind(obj);
     let sched = parse_sched(obj, default_policy, true)?;
-    let taskgroup = parse_taskgroup(obj);
+    let taskgroup = parse_taskgroup(obj)?;
 
     // Use task_index as a unique tag for per-thread resources
     let thread_tag = task_index as u64;
@@ -817,7 +882,9 @@ fn parse_task(
         cpus,
         nodes_membind,
         sched,
-        taskgroup,
+        taskgroup: taskgroup.as_ref().map(|tg| tg.path.clone()),
+        taskgroup_cpu_weight: taskgroup.as_ref().and_then(|tg| tg.cpu_weight),
+        taskgroup_cpu_max: taskgroup.and_then(|tg| tg.cpu_max),
         delay_usec,
         loop_count,
         phases,
@@ -1305,6 +1372,26 @@ mod tests {
     }
 
     #[test]
+    fn taskgroup_v2_object_parsing() {
+        let json = serde_json::json!({
+            "t1": {
+                "taskgroup": {
+                    "path": "/tg1",
+                    "cpu.weight": 250,
+                    "cpu.max": "3000 10000"
+                },
+                "run": 1000,
+                "sleep": 1000
+            }
+        });
+        let mut res = make_resources();
+        let tasks = parse_tasks(&json, SchedulingPolicy::Other, &mut res).unwrap();
+        assert_eq!(tasks[0].taskgroup.as_deref(), Some("/tg1"));
+        assert_eq!(tasks[0].taskgroup_cpu_weight, Some(250));
+        assert_eq!(tasks[0].taskgroup_cpu_max.as_deref(), Some("3000 10000"));
+    }
+
+    #[test]
     fn phase_taskgroup() {
         let json = serde_json::json!({
             "t1": {
@@ -1320,6 +1407,33 @@ mod tests {
         let mut res = make_resources();
         let tasks = parse_tasks(&json, SchedulingPolicy::Other, &mut res).unwrap();
         assert_eq!(tasks[0].phases[0].taskgroup.as_deref(), Some("/tg1/tg11"));
+    }
+
+    #[test]
+    fn phase_taskgroup_v2_object() {
+        let json = serde_json::json!({
+            "t1": {
+                "phases": {
+                    "p1": {
+                        "run": 1000,
+                        "sleep": 1000,
+                        "taskgroup": {
+                            "name": "/tg1/tg11",
+                            "cpu_weight": 1000,
+                            "cpu_max": "max 100000"
+                        }
+                    }
+                }
+            }
+        });
+        let mut res = make_resources();
+        let tasks = parse_tasks(&json, SchedulingPolicy::Other, &mut res).unwrap();
+        assert_eq!(tasks[0].phases[0].taskgroup.as_deref(), Some("/tg1/tg11"));
+        assert_eq!(tasks[0].phases[0].taskgroup_cpu_weight, Some(1000));
+        assert_eq!(
+            tasks[0].phases[0].taskgroup_cpu_max.as_deref(),
+            Some("max 100000")
+        );
     }
 
     #[test]

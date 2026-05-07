@@ -31,6 +31,7 @@ use rt_app_rs::conversions::{
 };
 use rt_app_rs::engine::calibration::{calibrate_cpu_cycles, NsPerLoop};
 use rt_app_rs::engine::{create_thread, shutdown, EngineState, ThreadHandle};
+use rt_app_rs::taskgroups::{TaskgroupController, TaskgroupError, TaskgroupName};
 use rt_app_rs::types::{AppOptions, ThreadIndex};
 use rt_app_rs::utils::timespec_to_nsec;
 
@@ -81,6 +82,9 @@ enum AppError {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("taskgroup error: {0}")]
+    Taskgroup(#[from] TaskgroupError),
 
     #[error("calibration failed: could not determine ns_per_loop")]
     CalibrationFailed,
@@ -153,27 +157,39 @@ fn run(cli: &Cli) -> Result<(), AppError> {
     // monitor thread (started in step 6) bridges it to engine state.
     install_signal_handlers_early();
 
-    // Step 4: Run calibration
+    // Step 4: Prepare cgroup v2 taskgroups before threads start.
+    let mut taskgroup_controller = build_taskgroup_controller(&config)?;
+    let taskgroups_for_threads = if taskgroup_controller.count() > 0 {
+        taskgroup_controller.initialize()?;
+        taskgroup_controller.add_cgroups()?;
+        Some(Arc::new(taskgroup_controller.clone()))
+    } else {
+        None
+    };
+
+    // Step 5: Run calibration
     let ns_per_loop = run_calibration(&config, &opts)?;
     info!("calibration: {} ns/loop", ns_per_loop.0);
 
-    // Step 5: Build engine state
-    let state = build_engine_state(&config, opts, ns_per_loop)?;
+    // Step 6: Build engine state
+    let state = build_engine_state(&config, opts, ns_per_loop, taskgroups_for_threads)?;
     let state = Arc::new(state);
 
-    // Step 6: Start monitor thread (bridges SHUTDOWN_REQUESTED → continue_running)
+    // Step 7: Start monitor thread (bridges SHUTDOWN_REQUESTED -> continue_running)
     start_shutdown_monitor(&state);
 
-    // Step 7: Spawn worker threads
+    // Step 8: Spawn worker threads
     let log_capacity = log_capacity_from_config(&config.global);
     let mut handles = spawn_threads(&config, &state, log_capacity)?;
 
-    // Step 8: Wait for completion
+    // Step 9: Wait for completion
     wait_for_completion(&config, &state);
 
-    // Step 9: Shutdown
+    // Step 10: Shutdown
     info!("shutting down...");
     shutdown(&state, &mut handles);
+    taskgroup_controller.reset_thread_taskgroup()?;
+    taskgroup_controller.remove_cgroups()?;
     info!("all threads joined, exiting");
 
     // Check if any thread failed (e.g., scheduling error).
@@ -273,6 +289,7 @@ fn build_engine_state(
     config: &RtAppConfig,
     opts: AppOptions,
     ns_per_loop: NsPerLoop,
+    taskgroups: Option<Arc<TaskgroupController>>,
 ) -> Result<EngineState, AppError> {
     // Build barrier counter to determine barrier participant counts
     let barrier_counter = BarrierCounter::from_tasks(&config.tasks, &config.resources);
@@ -304,12 +321,56 @@ fn build_engine_state(
         running_threads: AtomicI32::new(0),
         ns_per_loop,
         resources,
+        taskgroups,
         precise_spin: opts.precise_spin,
         log_sample_rate: opts.log_sample_rate,
         opts,
         t_zero_ns: Mutex::new(None),
         t_start_ns,
     })
+}
+
+fn build_taskgroup_controller(config: &RtAppConfig) -> Result<TaskgroupController, AppError> {
+    let mut controller = TaskgroupController::new();
+
+    for task in &config.tasks {
+        if let Some(path) = task.taskgroup.as_deref() {
+            alloc_configured_taskgroup(
+                &mut controller,
+                path,
+                task.taskgroup_cpu_weight,
+                task.taskgroup_cpu_max.as_deref(),
+            )?;
+        }
+
+        for phase in &task.phases {
+            if let Some(path) = phase.taskgroup.as_deref() {
+                alloc_configured_taskgroup(
+                    &mut controller,
+                    path,
+                    phase.taskgroup_cpu_weight,
+                    phase.taskgroup_cpu_max.as_deref(),
+                )?;
+            }
+        }
+    }
+
+    Ok(controller)
+}
+
+fn alloc_configured_taskgroup(
+    controller: &mut TaskgroupController,
+    path: &str,
+    cpu_weight: Option<u32>,
+    cpu_max: Option<&str>,
+) -> Result<(), TaskgroupError> {
+    if path == "/" {
+        return Ok(());
+    }
+
+    let name = TaskgroupName::new(path.to_owned())?;
+    controller.alloc_taskgroup_with_config(name, cpu_weight, cpu_max)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

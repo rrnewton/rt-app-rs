@@ -298,7 +298,7 @@ to node 2:
 
 | Parameter | Type | Description | Default |
 |-----------|------|-------------|---------|
-| `taskgroup` | String | Can be specified at task or phase level. Currently only `SCHED_OTHER` and `SCHED_IDLE` tasks are supported. Tasks with a different policy and without taskgroup data can coexist. An empty string (`""`) is interpreted as no taskgroup data. Pre-existing parts of a taskgroup are preserved and not removed during teardown. | -- |
+| `taskgroup` | String or object | Can be specified at task or phase level. String form is a cgroup path. Object form accepts `path` (or `name`), `cpu.weight` (1-10000, default 100), and `cpu.max` (`"QUOTA PERIOD"` or `"max PERIOD"`). rt-app-rs uses only the cgroup v2 unified hierarchy, enables `+cpu` on parent `cgroup.subtree_control`, and places processes through `cgroup.procs`. An empty string (`""`) is interpreted as no taskgroup data; `"/"` moves back to root. Pre-existing path components are preserved and not removed during teardown. | -- |
 
 The default build supports up to 32 different taskgroups. If a configuration
 exceeds this limit, an error is reported before rt-app-rs exits.

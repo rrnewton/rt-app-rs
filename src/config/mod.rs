@@ -71,6 +71,9 @@ pub enum ConfigError {
 
     #[error("invalid {0} value: {1} (must be 0..=1024)")]
     InvalidUtilClamp(&'static str, u32),
+
+    #[error("invalid taskgroup value for {0}: {1}")]
+    InvalidTaskgroupValue(&'static str, String),
 }
 
 // ---------------------------------------------------------------------------

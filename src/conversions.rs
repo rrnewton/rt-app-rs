@@ -145,6 +145,8 @@ impl From<&PhaseConfig> for PhaseData {
         let taskgroup_data = p.taskgroup.as_ref().map(|tg| TaskGroupData {
             name: tg.clone(),
             offset: 0,
+            cpu_weight: p.taskgroup_cpu_weight,
+            cpu_max: p.taskgroup_cpu_max.clone(),
         });
 
         let events = p.events.iter().map(EventData::from).collect();
@@ -192,6 +194,8 @@ pub fn task_config_to_thread_data(
     let taskgroup_data = t.taskgroup.as_ref().map(|tg| TaskGroupData {
         name: tg.clone(),
         offset: 0,
+        cpu_weight: t.taskgroup_cpu_weight,
+        cpu_max: t.taskgroup_cpu_max.clone(),
     });
 
     let delay = if t.delay_usec > 0 {
@@ -496,6 +500,8 @@ mod tests {
             nodes_membind: vec![],
             sched: None,
             taskgroup: Some("/tg1".into()),
+            taskgroup_cpu_weight: Some(250),
+            taskgroup_cpu_max: Some("3000 10000".into()),
         };
         let pd = PhaseData::from(&pc);
 
@@ -505,6 +511,16 @@ mod tests {
         assert_eq!(
             pd.taskgroup_data.as_ref().map(|t| t.name.as_str()),
             Some("/tg1")
+        );
+        assert_eq!(
+            pd.taskgroup_data.as_ref().and_then(|t| t.cpu_weight),
+            Some(250)
+        );
+        assert_eq!(
+            pd.taskgroup_data
+                .as_ref()
+                .and_then(|t| t.cpu_max.as_deref()),
+            Some("3000 10000")
         );
     }
 

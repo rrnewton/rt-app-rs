@@ -23,6 +23,7 @@ use log::{debug, error, info, warn};
 use nix::time::{clock_gettime, ClockId};
 
 use crate::affinity;
+use crate::taskgroups::TaskgroupController;
 use crate::types::{
     AppOptions, LogData, SchedData, SchedulingPolicy, ThreadData, ThreadIndex, TimingPoint,
 };
@@ -56,6 +57,8 @@ pub struct EngineState {
     pub ns_per_loop: NsPerLoop,
     /// Global resource table.
     pub resources: Vec<ResourceHandle>,
+    /// Cgroup v2 taskgroup controller, present when the workload uses taskgroups.
+    pub taskgroups: Option<Arc<TaskgroupController>>,
     /// Application-wide options.
     pub opts: AppOptions,
     /// Use clock-based spinning for run events (from --precise-spin).
@@ -181,6 +184,13 @@ pub fn thread_body(args: ThreadBodyArgs) {
         return;
     }
 
+    if let Err(e) = apply_taskgroup(index, tdata.taskgroup_data.as_ref(), &state) {
+        error!("[{index}] failed to set initial taskgroup: {e}");
+        state.thread_failed.store(true, Ordering::SeqCst);
+        state.continue_running.store(false, Ordering::SeqCst);
+        return;
+    }
+
     // Main phase loop.
     run_phase_loop(
         index,
@@ -262,6 +272,13 @@ fn run_phase_loop(
     while state.continue_running.load(Ordering::Relaxed) && thread_loop != target_loops {
         let pdata = &tdata.phases[phase_idx];
 
+        if let Err(e) = apply_taskgroup(index, pdata.taskgroup_data.as_ref(), state) {
+            error!("[{index}] failed to set phase taskgroup: {e}");
+            state.thread_failed.store(true, Ordering::SeqCst);
+            state.continue_running.store(false, Ordering::SeqCst);
+            return;
+        }
+
         // Apply CPU affinity (phase > task > default), matching C rt-app's
         // set_thread_affinity() call at the top of each phase iteration.
         let phase_affinity = if pdata.cpu_data.cpus.is_empty() {
@@ -284,8 +301,8 @@ fn run_phase_loop(
         let mut ldata = LogData::default();
 
         // Only do start/end timing when we'll actually log this iteration.
-        let should_log = log_sample_rate > 0
-            && (iteration_count % u64::from(log_sample_rate) == 0);
+        let should_log =
+            log_sample_rate > 0 && iteration_count.is_multiple_of(u64::from(log_sample_rate));
 
         let t_start_ns = if should_log {
             let t_start = clock_gettime(ClockId::CLOCK_MONOTONIC).unwrap();
@@ -322,6 +339,22 @@ fn run_phase_loop(
         iteration_count += 1;
         advance_phase_loop(&mut phase_idx, &mut phase_loop, &mut thread_loop, tdata);
     }
+}
+
+fn apply_taskgroup(
+    index: ThreadIndex,
+    taskgroup: Option<&crate::types::TaskGroupData>,
+    state: &Arc<EngineState>,
+) -> crate::taskgroups::Result<()> {
+    let Some(taskgroup) = taskgroup else {
+        return Ok(());
+    };
+    let Some(controller) = state.taskgroups.as_ref() else {
+        return Ok(());
+    };
+
+    debug!("[{index}] setting taskgroup {}", taskgroup.name);
+    controller.set_thread_taskgroup_name(&taskgroup.name)
 }
 
 fn build_timing_point(
@@ -721,6 +754,7 @@ mod tests {
             running_threads: AtomicI32::new(0),
             ns_per_loop: NsPerLoop(100),
             resources: Vec::new(),
+            taskgroups: None,
             precise_spin: false,
             log_sample_rate: 1,
             opts: AppOptions {

@@ -50,8 +50,12 @@ tasks:
     # CPU affinity (also valid per-phase; phase overrides task)
     cpus: [0]
 
-    # Taskgroup / cgroup (also valid per-phase)
-    # taskgroup: /mygroup    # cgroup path; "" = no group, "/" = root
+    # Taskgroup / cgroup v2 (also valid per-phase)
+    # taskgroup: /mygroup    # path-only form; "" = no group, "/" = root
+    # taskgroup:
+    #   path: /mygroup
+    #   cpu.weight: 100      # cgroup v2 cpu.weight (1-10000, default 100)
+    #   cpu.max: max 100000  # cgroup v2 cpu.max: "QUOTA PERIOD" or "max PERIOD"
 
     # NUMA (also valid per-phase)
     # nodes_membind: [0, 1]  # NUMA node binding

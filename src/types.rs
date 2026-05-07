@@ -431,6 +431,10 @@ pub struct TaskGroupData {
     pub name: String,
     #[serde(default)]
     pub offset: i32,
+    #[serde(default)]
+    pub cpu_weight: Option<u32>,
+    #[serde(default)]
+    pub cpu_max: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
