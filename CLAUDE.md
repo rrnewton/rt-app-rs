@@ -93,6 +93,28 @@ dependencies that you have trouble installing:
 2. Ask the user to run the manual test command
 3. Wait for confirmation that it works before pushing
 
+This is the ONLY sanctioned reason to hold a push, and it is narrow: it means
+*test it, then push*. Install what you need and run the tests yourself. It is
+not licence to park a finished branch and wait.
+
+You own your PR until it lands
+----------------------------------------
+
+Owner policy, standing (2026-08-12). **There should be no languishing work.**
+
+    work -> commit as you go -> rename off `agent/*` -> push
+         -> open PR -> (optional reviewer-agent pass) -> LAND IT
+
+Never leave uncommitted changes locally; WIP commit messages are fine, and
+committing is not a claim that the work is done. Before going idle or
+finishing, confirm in your final note that the worktree is clean, the work is
+pushed, and the PR is open or landed.
+
+Pause for the owner only to land something RED, to rewrite shared history, or
+to change a submodule pin. Everything else you land yourself. The 2026-08-12
+inventory that prompted this found eight branches of completed work that had
+been committed but never pushed, plus three agents holding uncommitted work.
+
 Amending commits
 ----------------------------------------
 
